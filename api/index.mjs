@@ -1300,7 +1300,7 @@ function normalizeProviderId(raw) {
 }
 function getKeyForProvider(provider) {
   if (provider === "ollama-local") {
-    return "local";
+    return process.env.OLLAMA_ENABLED === "true" ? "local" : void 0;
   }
   const meta = PROVIDER_DEFS.find((p) => p.id === provider);
   if (!meta) return void 0;

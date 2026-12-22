@@ -244,7 +244,7 @@ export function normalizeProviderId(raw?: string): AIProviderId {
 
 function getKeyForProvider(provider: AIProviderId): string | undefined {
   if (provider === 'ollama-local') {
-    return 'local';
+    return process.env.OLLAMA_ENABLED === 'true' ? 'local' : undefined;
   }
   const meta = PROVIDER_DEFS.find((p) => p.id === provider);
   if (!meta) return undefined;

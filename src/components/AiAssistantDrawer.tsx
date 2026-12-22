@@ -125,7 +125,7 @@ const FALLBACK_PROVIDERS: AIProviderStatus[] = [
     description: 'Chạy cục bộ hoàn toàn trên máy tính cá nhân.',
     envVarName: 'OLLAMA_URL',
     supportsWebSearch: false,
-    configured: true,
+    configured: false,
   },
 ];
 
@@ -316,8 +316,11 @@ export function AiAssistantDrawer({
   const scrollEndRef = useRef<HTMLDivElement | null>(null);
 
   const messages = activeDoc ? messagesByDoc[activeDoc.id] ?? [] : [];
+  const configuredProviders = providers.filter((p) => p.configured);
+  const visibleProviders =
+    configuredProviders.length > 0 ? configuredProviders : [providers[0]];
   const selectedProvider =
-    providers.find((p) => p.id === provider) ?? providers[0];
+    visibleProviders.find((p) => p.id === provider) ?? visibleProviders[0];
 
   const loadProviders = useCallback(async () => {
     setIsCheckingEnv(true);
@@ -336,6 +339,15 @@ export function AiAssistantDrawer({
   useEffect(() => {
     void loadProviders();
   }, [loadProviders]);
+
+  useEffect(() => {
+    if (
+      configuredProviders.length > 0 &&
+      !configuredProviders.some((p) => p.id === provider)
+    ) {
+      onProviderChange(configuredProviders[0].id);
+    }
+  }, [configuredProviders, provider, onProviderChange]);
 
   useEffect(() => {
     scrollEndRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -486,7 +498,7 @@ export function AiAssistantDrawer({
         </div>
       </div>
 
-      {/* Model selector (reads status directly from reader/.env — zero key input on UI) */}
+      {/* Model selector — only displays configured, ready-to-use models */}
       <div className="ai-model-section">
         <div className="ai-model-row">
           <select
@@ -495,9 +507,9 @@ export function AiAssistantDrawer({
             onChange={(e) => onProviderChange(e.target.value as AIProviderId)}
             aria-label="Chọn model AI"
           >
-            {providers.map((p) => (
+            {visibleProviders.map((p) => (
               <option key={p.id} value={p.id}>
-                {p.label} {p.configured ? '✓ Sẵn sàng' : '• Cần key .env'}
+                {p.label}
               </option>
             ))}
           </select>
@@ -505,7 +517,7 @@ export function AiAssistantDrawer({
             type="button"
             className="icon-btn-sm ai-env-refresh"
             onClick={() => void loadProviders()}
-            title="Kiểm tra lại key trong file reader/.env"
+            title="Làm mới danh sách model"
           >
             <RefreshCw size={13} className={isCheckingEnv ? 'spin' : ''} />
           </button>
@@ -518,8 +530,8 @@ export function AiAssistantDrawer({
           />
           <span>
             {selectedProvider.configured
-              ? `${selectedProvider.tierLabel} · Đã sẵn sàng`
-              : `${selectedProvider.tierLabel} · Chưa gắn key`}
+              ? selectedProvider.tierLabel
+              : `${selectedProvider.tierLabel} · Chưa sẵn sàng`}
           </span>
         </div>
       </div>
@@ -557,13 +569,14 @@ export function AiAssistantDrawer({
         </p>
       </div>
 
-      {/* Calm server .env notice when the selected model lacks its key */}
-      {!selectedProvider.configured && (
+      {/* Calm notice only if NO AI model is configured on the server */}
+      {configuredProviders.length === 0 && (
         <div className="ai-config-notice" role="status">
           <Info size={14} className="ai-config-notice-icon" />
           <span>
-            Điền <code>{selectedProvider.envVarName}</code> vào file{' '}
-            <code>reader/.env</code> rồi bấm làm mới — không cần khởi động lại.
+            Chưa cấu hình API key trên máy chủ. Điền{' '}
+            <code>GEMINI_API_KEY</code> vào file <code>reader/.env</code> rồi bấm
+            làm mới.
           </span>
         </div>
       )}
@@ -613,7 +626,7 @@ export function AiAssistantDrawer({
         {!activeDoc ? (
           <div className="ai-empty-hint">
             <p className="ai-empty-lead">
-              Mọi API key đều cấu hình tập trung trong file <code>reader/.env</code>.
+              Sẵn sàng đọc &amp; phân tích tài liệu của bạn.
             </p>
             <p>
               Chọn một tài liệu bên trái hoặc kéo thả file vào vùng đọc để bắt
