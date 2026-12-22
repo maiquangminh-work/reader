@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import type {
+  AIGroundingMode,
   AIProviderId,
   BlockFrameMark,
   FolderTreeNode,
@@ -30,10 +31,9 @@ interface ReaderState {
   isSavedDrawerOpen: boolean;
   isAiDrawerOpen: boolean;
 
-  // AI settings
+  // AI settings (keys live strictly in server reader/.env)
   aiProvider: AIProviderId;
-  aiApiKeys: Partial<Record<AIProviderId, string>>;
-  ollamaModel: string;
+  aiGroundingMode: AIGroundingMode;
   aiPendingSelection: string | null;
 
   // Clean reading controls
@@ -66,8 +66,7 @@ interface ReaderState {
   setSavedDrawerOpen: (open: boolean) => void;
   setAiDrawerOpen: (open: boolean) => void;
   setAiProvider: (provider: AIProviderId) => void;
-  setAiApiKey: (provider: AIProviderId, key: string) => void;
-  setOllamaModel: (model: string) => void;
+  setAiGroundingMode: (mode: AIGroundingMode) => void;
   setAiPendingSelection: (text: string | null) => void;
   applyAiFrames: (
     docId: string,
@@ -105,8 +104,7 @@ interface ReaderState {
 export const useReaderStore = create<ReaderState>()(
   persist(
     (set) => ({
-      corpusDirInput:
-        'C:\\Users\\MinhMQ\\Downloads\\[PNT MATERIAL]CTKTM BCTC cap nhat lan 3 ban hanh',
+      corpusDirInput: '',
       libraryTree: null,
       libraryTotalFiles: 0,
       isLoadingTree: false,
@@ -119,11 +117,10 @@ export const useReaderStore = create<ReaderState>()(
 
       isLeftSidebarOpen: true,
       isSavedDrawerOpen: false,
-      isAiDrawerOpen: false,
+      isAiDrawerOpen: true,
 
-      aiProvider: 'gemini-free',
-      aiApiKeys: {},
-      ollamaModel: 'qwen2.5:7b',
+      aiProvider: 'gemini-2.5-flash',
+      aiGroundingMode: 'internal-only',
       aiPendingSelection: null,
 
       searchQuery: '',
@@ -210,11 +207,7 @@ export const useReaderStore = create<ReaderState>()(
           isSavedDrawerOpen: open ? false : state.isSavedDrawerOpen,
         })),
       setAiProvider: (provider) => set({ aiProvider: provider }),
-      setAiApiKey: (provider, key) =>
-        set((state) => ({
-          aiApiKeys: { ...state.aiApiKeys, [provider]: key },
-        })),
-      setOllamaModel: (model) => set({ ollamaModel: model }),
+      setAiGroundingMode: (mode) => set({ aiGroundingMode: mode }),
       setAiPendingSelection: (text) => set({ aiPendingSelection: text }),
       applyAiFrames: (docId, frames, color) =>
         set((state) => {
@@ -364,19 +357,20 @@ export const useReaderStore = create<ReaderState>()(
         fontSizeStep: state.fontSizeStep,
         activeColor: state.activeColor,
         aiProvider: state.aiProvider,
-        aiApiKeys: state.aiApiKeys,
-        ollamaModel: state.ollamaModel,
+        aiGroundingMode: state.aiGroundingMode,
       }),
       onRehydrateStorage: () => (state) => {
         if (!state) return;
         const allowed: AIProviderId[] = [
-          'gemini-free',
+          'gemini-2.5-flash',
+          'gemini-2.5-pro',
           'openrouter-deepseek',
           'openrouter-llama',
+          'openai-gpt4o-mini',
           'ollama-local',
         ];
         if (!allowed.includes(state.aiProvider)) {
-          state.setAiProvider('gemini-free');
+          state.setAiProvider('gemini-2.5-flash');
         }
       },
     }

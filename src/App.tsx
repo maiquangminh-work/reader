@@ -56,8 +56,7 @@ export function App() {
   const isAiDrawerOpen = useReaderStore((s) => s.isAiDrawerOpen);
 
   const aiProvider = useReaderStore((s) => s.aiProvider);
-  const aiApiKeys = useReaderStore((s) => s.aiApiKeys);
-  const ollamaModel = useReaderStore((s) => s.ollamaModel);
+  const aiGroundingMode = useReaderStore((s) => s.aiGroundingMode);
   const aiPendingSelection = useReaderStore((s) => s.aiPendingSelection);
 
   const searchQuery = useReaderStore((s) => s.searchQuery);
@@ -84,8 +83,7 @@ export function App() {
   const setSavedDrawerOpen = useReaderStore((s) => s.setSavedDrawerOpen);
   const setAiDrawerOpen = useReaderStore((s) => s.setAiDrawerOpen);
   const setAiProvider = useReaderStore((s) => s.setAiProvider);
-  const setAiApiKey = useReaderStore((s) => s.setAiApiKey);
-  const setOllamaModel = useReaderStore((s) => s.setOllamaModel);
+  const setAiGroundingMode = useReaderStore((s) => s.setAiGroundingMode);
   const setAiPendingSelection = useReaderStore((s) => s.setAiPendingSelection);
   const applyAiFrames = useReaderStore((s) => s.applyAiFrames);
 
@@ -248,6 +246,7 @@ export function App() {
         onCloseOpenDoc={closeDocument}
         onUploadFiles={(files) => void handleUploadFiles(files)}
         onQuickOpenSample={handleQuickOpenSample}
+        hasLibraryFiles={libraryTotalFiles > 0}
       />
 
       {isSavedDrawerOpen && activeDoc && (
@@ -268,14 +267,12 @@ export function App() {
         <AiAssistantDrawer
           activeDoc={activeDoc}
           provider={aiProvider}
-          apiKeys={aiApiKeys}
-          ollamaModel={ollamaModel}
+          groundingMode={aiGroundingMode}
           activeColor={activeColor}
           pendingSelection={aiPendingSelection}
           onClearPendingSelection={() => setAiPendingSelection(null)}
           onProviderChange={setAiProvider}
-          onApiKeyChange={setAiApiKey}
-          onOllamaModelChange={setOllamaModel}
+          onGroundingModeChange={setAiGroundingMode}
           onApplyAiFrames={applyAiFrames}
           onJumpToBlock={handleJumpToBlock}
           onClose={() => setAiDrawerOpen(false)}

@@ -160,7 +160,12 @@ export function LibrarySidebar({
   return (
     <aside className="minimal-sidebar">
       <div className="sidebar-top">
-        <span className="app-name">Trình đọc tài liệu</span>
+        <div className="brand-lockup">
+          <span className="brand-mark" aria-hidden="true">
+            D
+          </span>
+          <span className="app-name">DocLens</span>
+        </div>
         <button
           type="button"
           className="icon-btn"
@@ -261,7 +266,7 @@ export function LibrarySidebar({
             {treeError && <p className="error-note">{treeError}</p>}
             {!isLoadingTree && !treeError && !tree && (
               <p className="muted-note">
-                Đang chạy chế độ Web — hãy bấm 'Mở file từ máy' hoặc kéo thả tài liệu vào trang để đọc.
+                Chưa mở thư mục nào. Bấm <strong>Mở file từ máy</strong> hoặc kéo thả tài liệu trực tiếp vào trang đọc.
               </p>
             )}
             {!isLoadingTree && !treeError && filteredTree && (

@@ -152,14 +152,53 @@ function parsePlainTextToBlocks(rawText: string): RawBlock[] {
     tableAccumulator = [];
   };
 
-  for (const rawLine of lines) {
+  for (let i = 0; i < lines.length; i++) {
+    const rawLine = lines[i];
     const cleanedLine = rawLine.replace(/[\x00-\x08\x0B\x0C\x0E-\x1F]/g, '').trim();
     if (!cleanedLine) {
-      if (tableAccumulator.length > 0) flushTable();
+      if (tableAccumulator.length > 0) {
+        // Tolerate a single blank line between consecutive tab-separated table rows
+        const nextLine = lines[i + 1];
+        if (nextLine && nextLine.includes('\t')) {
+          const nextCells = nextLine
+            .split('\t')
+            .map((c) => c.replace(/[\x00-\x1F]/g, ' ').trim());
+          if (nextCells.filter(Boolean).length >= 2) {
+            continue;
+          }
+        }
+        flushTable();
+      }
       continue;
     }
 
-    // Tab-separated rows (very common in WordExtractor .doc tables)
+    // Explicit page break marker from PDF parser or standalone "Trang N"
+    const pageBreakMarker = cleanedLine.match(/^\[\[PAGE_BREAK:(\d+)\]\]$/);
+    if (pageBreakMarker) {
+      if (tableAccumulator.length > 0) flushTable();
+      blocks.push({
+        id: `blk-${++idx}`,
+        kind: 'page-break',
+        text: `Trang ${pageBreakMarker[1]}`,
+      });
+      continue;
+    }
+    const standalonePageLabel = cleanedLine.match(/^Trang\s+(\d+)$/i);
+    if (standalonePageLabel) {
+      if (tableAccumulator.length > 0) flushTable();
+      // Skip redundant "Trang 1" header at very top of document
+      if (blocks.length === 0 && standalonePageLabel[1] === '1') {
+        continue;
+      }
+      blocks.push({
+        id: `blk-${++idx}`,
+        kind: 'page-break',
+        text: `Trang ${standalonePageLabel[1]}`,
+      });
+      continue;
+    }
+
+    // Tab-separated rows (common in WordExtractor .doc and coordinate-aware PDF tables)
     if (rawLine.includes('\t')) {
       const cells = rawLine
         .split('\t')
@@ -339,6 +378,112 @@ function parseSpreadsheetBuffer(buffer: Buffer): { blocks: RawBlock[]; sheetName
   };
 }
 
+interface PdfTextItem {
+  str: string;
+  transform: number[];
+  width?: number;
+  height?: number;
+  hasEOL?: boolean;
+}
+
+interface PdfPageData {
+  getTextContent: (opts?: {
+    normalizeWhitespace?: boolean;
+    disableCombineTextItems?: boolean;
+  }) => Promise<{ items: PdfTextItem[] }>;
+}
+
+function renderPdfPageWithLayout(pageData: PdfPageData, pageNum: number): Promise<string> {
+  return pageData
+    .getTextContent({ normalizeWhitespace: false, disableCombineTextItems: false })
+    .then((textContent) => {
+      const positioned = (textContent.items ?? [])
+        .filter((it) => typeof it.str === 'string' && it.str.length > 0 && Array.isArray(it.transform))
+        .map((it) => {
+          const x = Number(it.transform[4]) || 0;
+          const y = Number(it.transform[5]) || 0;
+          const fontSize =
+            Math.abs(Number(it.transform[3])) ||
+            Math.abs(Number(it.transform[0])) ||
+            Math.abs(Number(it.height)) ||
+            10;
+          const width =
+            typeof it.width === 'number' && it.width > 0
+              ? it.width
+              : it.str.length * fontSize * 0.48;
+          return { str: it.str, x, y, width, fontSize };
+        })
+        .filter((it) => it.str.trim().length > 0);
+
+      if (positioned.length === 0) return '';
+
+      // Sort top-to-bottom by Y descending
+      positioned.sort((a, b) => b.y - a.y || a.x - b.x);
+
+      const visualLines: Array<{
+        y: number;
+        fontSize: number;
+        items: typeof positioned;
+      }> = [];
+
+      for (const item of positioned) {
+        const current = visualLines.find(
+          (line) =>
+            Math.abs(item.y - line.y) <=
+            Math.max(2.5, Math.max(line.fontSize, item.fontSize) * 0.38)
+        );
+        if (current) {
+          current.items.push(item);
+        } else {
+          visualLines.push({
+            y: item.y,
+            fontSize: item.fontSize,
+            items: [item],
+          });
+        }
+      }
+
+      visualLines.sort((a, b) => b.y - a.y);
+
+      const renderedLines: string[] = [];
+      if (pageNum > 1) {
+        renderedLines.push(`[[PAGE_BREAK:${pageNum}]]`);
+      }
+
+      for (const line of visualLines) {
+        line.items.sort((a, b) => a.x - b.x);
+        let text = '';
+        for (let i = 0; i < line.items.length; i++) {
+          const curr = line.items[i];
+          if (i === 0) {
+            text = curr.str.trimStart();
+            continue;
+          }
+          const prev = line.items[i - 1];
+          const gap = curr.x - (prev.x + prev.width);
+          const avgFont = (prev.fontSize + curr.fontSize) / 2;
+
+          if (gap > Math.max(8, avgFont * 0.85)) {
+            text = `${text.trimEnd()}\t${curr.str.trimStart()}`;
+          } else if (gap > Math.max(1.5, avgFont * 0.16)) {
+            if (!text.endsWith(' ') && !curr.str.startsWith(' ')) {
+              text += ' ';
+            }
+            text += curr.str;
+          } else {
+            text += curr.str;
+          }
+        }
+        const finalLine = text.replace(/^[ ]+|[ ]+$/g, '');
+        if (finalLine) {
+          renderedLines.push(finalLine);
+        }
+      }
+
+      return renderedLines.join('\n');
+    });
+}
+
 async function parsePdfFile(filePath: string, buffer: Buffer): Promise<RawBlock[]> {
   // Prefer PyMuPDF via Python if installed (gives crisp Unicode Vietnamese extraction)
   try {
@@ -358,12 +503,22 @@ async function parsePdfFile(filePath: string, buffer: Buffer): Promise<RawBlock[
       return parsePlainTextToBlocks(parsed.text);
     }
   } catch {
-    // Fallback to pdf-parse in Node
+    // Fallback to coordinate-aware pdf-parse in Node
   }
 
   const pdfParseModule = await import('pdf-parse');
-  const pdfParse = pdfParseModule.default;
-  const data = await pdfParse(buffer);
+  const pdfParse = pdfParseModule.default as (
+    dataBuffer: Buffer,
+    options?: { pagerender?: (pageData: PdfPageData) => Promise<string> }
+  ) => Promise<{ text: string }>;
+
+  let pageCounter = 0;
+  const data = await pdfParse(buffer, {
+    pagerender: (pageData) => {
+      pageCounter += 1;
+      return renderPdfPageWithLayout(pageData, pageCounter);
+    },
+  });
   return parsePlainTextToBlocks(data.text || '');
 }
 

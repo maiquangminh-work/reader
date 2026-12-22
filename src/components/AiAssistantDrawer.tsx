@@ -1,79 +1,103 @@
-import { useEffect, useRef, useState } from 'react';
+import { Fragment, useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { marked, type Token, type Tokens } from 'marked';
 import {
   ExternalLink,
+  FileText,
   Frame,
+  Globe,
+  Info,
+  RefreshCw,
   Send,
-  Settings,
   Sparkles,
   Trash2,
   X,
 } from 'lucide-react';
-import { analyzeDocumentWithAI } from '../services/documentApi.ts';
+import {
+  analyzeDocumentWithAI,
+  fetchAIProviders,
+} from '../services/documentApi.ts';
 import type {
   AIActionType,
+  AIGroundingMode,
   AIMessage,
   AIProviderId,
+  AIProviderStatus,
   MarkColor,
   ParsedDocument,
 } from '../types/document.ts';
 
-interface ProviderOption {
-  id: AIProviderId;
-  label: string;
-  tierLabel: string;
-  requiresKey: boolean;
-  keyUrl?: string;
-  keyUrlLabel?: string;
-  placeholder?: string;
-}
-
-const PROVIDER_OPTIONS: ProviderOption[] = [
+const FALLBACK_PROVIDERS: AIProviderStatus[] = [
   {
-    id: 'gemini-free',
-    label: 'Gemini 2.5 Flash (Miễn phí - Khuyên dùng)',
-    tierLabel: 'Miễn phí · Ngữ cảnh 1M token tiếng Việt',
-    requiresKey: true,
-    keyUrl: 'https://aistudio.google.com/apikey',
-    keyUrlLabel: 'Lấy key Gemini miễn phí',
-    placeholder: 'AIzaSy...',
+    id: 'gemini-2.5-flash',
+    label: 'Gemini 2.5 Flash',
+    modelName: 'gemini-2.5-flash',
+    tierLabel: 'Khuyên dùng · Nhanh',
+    description: 'Đọc sâu tài liệu tiếng Việt dài, hỗ trợ Google Search nguồn uy tín.',
+    envVarName: 'GEMINI_API_KEY',
+    supportsWebSearch: true,
+    configured: false,
+  },
+  {
+    id: 'gemini-2.5-pro',
+    label: 'Gemini 2.5 Pro',
+    modelName: 'gemini-2.5-pro',
+    tierLabel: 'Phân tích sâu',
+    description: 'Suy luận phức tạp, đối chiếu tài liệu dài và Google Search.',
+    envVarName: 'GEMINI_API_KEY',
+    supportsWebSearch: true,
+    configured: false,
   },
   {
     id: 'openrouter-deepseek',
-    label: 'DeepSeek R1 (Miễn phí - OpenRouter)',
-    tierLabel: 'Miễn phí · Suy luận sâu',
-    requiresKey: true,
-    keyUrl: 'https://openrouter.ai/keys',
-    keyUrlLabel: 'Lấy key OpenRouter miễn phí',
-    placeholder: 'sk-or-v1-...',
+    label: 'DeepSeek R1',
+    modelName: 'deepseek/deepseek-r1:free',
+    tierLabel: 'OpenRouter · Miễn phí',
+    description: 'Suy luận logic kỹ càng.',
+    envVarName: 'OPENROUTER_API_KEY',
+    supportsWebSearch: false,
+    configured: false,
   },
   {
     id: 'openrouter-llama',
-    label: 'Llama 3.3 70B (Miễn phí - OpenRouter)',
-    tierLabel: 'Miễn phí · Tốc độ nhanh',
-    requiresKey: true,
-    keyUrl: 'https://openrouter.ai/keys',
-    keyUrlLabel: 'Lấy key OpenRouter miễn phí',
-    placeholder: 'sk-or-v1-...',
+    label: 'Llama 3.3 70B',
+    modelName: 'meta-llama/llama-3.3-70b-instruct:free',
+    tierLabel: 'OpenRouter · Miễn phí',
+    description: 'Tóm tắt nhanh, diễn đạt tự nhiên.',
+    envVarName: 'OPENROUTER_API_KEY',
+    supportsWebSearch: false,
+    configured: false,
+  },
+  {
+    id: 'openai-gpt4o-mini',
+    label: 'GPT-4o mini',
+    modelName: 'gpt-4o-mini',
+    tierLabel: 'OpenAI',
+    description: 'Trả lời gọn, rõ ràng và ổn định.',
+    envVarName: 'OPENAI_API_KEY',
+    supportsWebSearch: false,
+    configured: false,
   },
   {
     id: 'ollama-local',
-    label: 'Ollama Local (Miễn phí - Offline)',
-    tierLabel: 'Miễn phí · Chạy trên máy, không cần key',
-    requiresKey: false,
+    label: 'Ollama Local',
+    modelName: 'qwen2.5:7b',
+    tierLabel: 'Offline · Không cần key',
+    description: 'Chạy cục bộ trên máy tính cá nhân.',
+    envVarName: 'OLLAMA_URL',
+    supportsWebSearch: false,
+    configured: true,
   },
 ];
 
 interface AiAssistantDrawerProps {
   activeDoc: ParsedDocument | null;
   provider: AIProviderId;
-  apiKeys: Partial<Record<AIProviderId, string>>;
-  ollamaModel: string;
+  groundingMode: AIGroundingMode;
   activeColor: MarkColor;
   pendingSelection: string | null;
   onClearPendingSelection: () => void;
-  onProviderChange: (p: AIProviderId) => void;
-  onApiKeyChange: (p: AIProviderId, key: string) => void;
-  onOllamaModelChange: (model: string) => void;
+  onProviderChange: (provider: AIProviderId) => void;
+  onGroundingModeChange: (mode: AIGroundingMode) => void;
   onApplyAiFrames: (
     docId: string,
     frames: Array<{ blockId: string; note?: string }>,
@@ -83,40 +107,195 @@ interface AiAssistantDrawerProps {
   onClose: () => void;
 }
 
+function renderInlineTokens(tokens: Token[] | undefined, keyPrefix: string): ReactNode[] {
+  if (!tokens) return [];
+  return tokens.map((tok, i) => {
+    const k = `${keyPrefix}-${i}`;
+    switch (tok.type) {
+      case 'strong':
+        return (
+          <strong key={k}>
+            {renderInlineTokens((tok as Tokens.Strong).tokens, k)}
+          </strong>
+        );
+      case 'em':
+        return (
+          <em key={k}>{renderInlineTokens((tok as Tokens.Em).tokens, k)}</em>
+        );
+      case 'codespan':
+        return (
+          <code key={k} className="md-inline-code">
+            {(tok as Tokens.Codespan).text}
+          </code>
+        );
+      case 'link': {
+        const link = tok as Tokens.Link;
+        const safeHref = /^https?:\/\//i.test(link.href) ? link.href : undefined;
+        return safeHref ? (
+          <a
+            key={k}
+            href={safeHref}
+            target="_blank"
+            rel="noreferrer"
+            className="md-link"
+          >
+            {renderInlineTokens(link.tokens, k)}
+          </a>
+        ) : (
+          <Fragment key={k}>{link.text}</Fragment>
+        );
+      }
+      case 'br':
+        return <br key={k} />;
+      case 'text': {
+        const t = tok as Tokens.Text;
+        return t.tokens ? (
+          <Fragment key={k}>{renderInlineTokens(t.tokens, k)}</Fragment>
+        ) : (
+          <Fragment key={k}>{t.text}</Fragment>
+        );
+      }
+      default:
+        return <Fragment key={k}>{'text' in tok ? String(tok.text ?? '') : tok.raw}</Fragment>;
+    }
+  });
+}
+
+function SafeMarkdown({ content }: { content: string }) {
+  const tokens = marked.lexer(content);
+
+  const renderBlock = (tok: Token, idx: number): ReactNode => {
+    const k = `md-${idx}`;
+    switch (tok.type) {
+      case 'heading': {
+        const h = tok as Tokens.Heading;
+        const level = Math.min(4, Math.max(2, h.depth));
+        const Tag = `h${level}` as 'h2' | 'h3' | 'h4';
+        return (
+          <Tag key={k} className="md-heading">
+            {renderInlineTokens(h.tokens, k)}
+          </Tag>
+        );
+      }
+      case 'paragraph': {
+        const p = tok as Tokens.Paragraph;
+        return (
+          <p key={k} className="md-paragraph">
+            {renderInlineTokens(p.tokens, k)}
+          </p>
+        );
+      }
+      case 'list': {
+        const list = tok as Tokens.List;
+        const ListTag = list.ordered ? 'ol' : 'ul';
+        return (
+          <ListTag key={k} className="md-list">
+            {list.items.map((item, itemIdx) => (
+              <li key={`${k}-li-${itemIdx}`}>
+                {item.tokens.map((sub, subIdx) =>
+                  sub.type === 'text' && 'tokens' in sub && sub.tokens ? (
+                    <Fragment key={`${k}-sub-${subIdx}`}>
+                      {renderInlineTokens(sub.tokens, `${k}-sub-${subIdx}`)}
+                    </Fragment>
+                  ) : sub.type === 'list' ? (
+                    renderBlock(sub, subIdx)
+                  ) : sub.type === 'paragraph' ? (
+                    <Fragment key={`${k}-sub-${subIdx}`}>
+                      {renderInlineTokens(
+                        (sub as Tokens.Paragraph).tokens,
+                        `${k}-sub-${subIdx}`
+                      )}
+                    </Fragment>
+                  ) : (
+                    <Fragment key={`${k}-sub-${subIdx}`}>
+                      {'text' in sub ? String(sub.text ?? '') : sub.raw}
+                    </Fragment>
+                  )
+                )}
+              </li>
+            ))}
+          </ListTag>
+        );
+      }
+      case 'blockquote': {
+        const bq = tok as Tokens.Blockquote;
+        return (
+          <blockquote key={k} className="md-blockquote">
+            {bq.tokens.map((sub, subIdx) => renderBlock(sub, subIdx))}
+          </blockquote>
+        );
+      }
+      case 'code':
+        return (
+          <pre key={k} className="md-code-block">
+            <code>{(tok as Tokens.Code).text}</code>
+          </pre>
+        );
+      case 'hr':
+        return <hr key={k} className="md-hr" />;
+      case 'space':
+        return null;
+      default:
+        return (
+          <p key={k} className="md-paragraph">
+            {'text' in tok ? String(tok.text ?? '') : tok.raw}
+          </p>
+        );
+    }
+  };
+
+  return <div className="md-content">{tokens.map(renderBlock)}</div>;
+}
+
+function formatHostname(uri: string): string {
+  try {
+    return new URL(uri).hostname.replace(/^www\./, '');
+  } catch {
+    return uri;
+  }
+}
+
 export function AiAssistantDrawer({
   activeDoc,
   provider,
-  apiKeys,
-  ollamaModel,
+  groundingMode,
   activeColor,
   pendingSelection,
   onClearPendingSelection,
   onProviderChange,
-  onApiKeyChange,
-  onOllamaModelChange,
+  onGroundingModeChange,
   onApplyAiFrames,
   onJumpToBlock,
   onClose,
 }: AiAssistantDrawerProps) {
-  const [showSettings, setShowSettings] = useState(
-    () => !((apiKeys[provider] ?? '').trim()) && provider !== 'ollama-local'
-  );
   const [question, setQuestion] = useState('');
   const [isLoading, setIsLoading] = useState(false);
+  const [isCheckingEnv, setIsCheckingEnv] = useState(false);
+  const [providers, setProviders] = useState<AIProviderStatus[]>(FALLBACK_PROVIDERS);
   const [messagesByDoc, setMessagesByDoc] = useState<Record<string, AIMessage[]>>({});
   const scrollEndRef = useRef<HTMLDivElement | null>(null);
 
-  const currentMeta =
-    PROVIDER_OPTIONS.find((p) => p.id === provider) ?? PROVIDER_OPTIONS[0];
-  const effectiveProvider: AIProviderId = currentMeta.id;
-  const currentKey = apiKeys[effectiveProvider] ?? '';
   const messages = activeDoc ? messagesByDoc[activeDoc.id] ?? [] : [];
+  const selectedProvider =
+    providers.find((p) => p.id === provider) ?? providers[0];
+
+  const loadProviders = useCallback(async () => {
+    setIsCheckingEnv(true);
+    try {
+      const list = await fetchAIProviders();
+      if (list.length > 0) {
+        setProviders(list);
+      }
+    } catch {
+      // Keep fallback metadata
+    } finally {
+      setIsCheckingEnv(false);
+    }
+  }, []);
 
   useEffect(() => {
-    if (provider !== effectiveProvider) {
-      onProviderChange(effectiveProvider);
-    }
-  }, [provider, effectiveProvider, onProviderChange]);
+    void loadProviders();
+  }, [loadProviders]);
 
   useEffect(() => {
     scrollEndRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -131,16 +310,24 @@ export function AiAssistantDrawer({
 
   const runAction = async (
     action: AIActionType,
-    opts?: { question?: string; selectedText?: string; userLabel?: string }
+    opts?: {
+      question?: string;
+      selectedText?: string;
+      userLabel?: string;
+      forceMode?: AIGroundingMode;
+    }
   ) => {
     if (!activeDoc || isLoading) return;
+
+    const effectiveMode: AIGroundingMode =
+      action === 'auto-frame' ? 'internal-only' : opts?.forceMode ?? groundingMode;
 
     const userLabel =
       opts?.userLabel ??
       (action === 'summarize'
-        ? 'Tóm tắt điểm chính'
+        ? 'Tóm tắt điểm chính của tài liệu'
         : action === 'auto-frame'
-          ? 'Tự chọn và đóng khung các đoạn chính'
+          ? 'Đóng khung các đoạn cốt lõi'
           : action === 'explain-selection'
             ? `Giải thích: "${(opts?.selectedText ?? '').slice(0, 120)}${(opts?.selectedText ?? '').length > 120 ? '...' : ''}"`
             : opts?.question ?? '');
@@ -155,9 +342,8 @@ export function AiAssistantDrawer({
     setIsLoading(true);
     try {
       const res = await analyzeDocumentWithAI({
-        provider: effectiveProvider,
-        apiKey: currentKey.trim() || undefined,
-        ollamaModel: effectiveProvider === 'ollama-local' ? ollamaModel : undefined,
+        provider: selectedProvider.id,
+        groundingMode: effectiveMode,
         action,
         question: opts?.question,
         selectedText: opts?.selectedText,
@@ -172,7 +358,11 @@ export function AiAssistantDrawer({
         },
       });
 
-      if (action === 'auto-frame' && res.suggestedFrames && res.suggestedFrames.length > 0) {
+      if (
+        action === 'auto-frame' &&
+        res.suggestedFrames &&
+        res.suggestedFrames.length > 0
+      ) {
         onApplyAiFrames(
           activeDoc.id,
           res.suggestedFrames.map((f) => ({ blockId: f.blockId, note: f.reason })),
@@ -180,25 +370,27 @@ export function AiAssistantDrawer({
         );
       }
 
+      void loadProviders();
       appendMessage(activeDoc.id, {
         id: `a-${Date.now()}`,
         role: 'assistant',
         content: res.answer,
         modelUsed: res.modelUsed,
+        groundingMode: res.groundingMode,
+        sources: res.sources,
         suggestedFrames: res.suggestedFrames,
         createdAt: new Date().toISOString(),
       });
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Lỗi không xác định khi gọi AI.';
+      const msg =
+        err instanceof Error ? err.message : 'Lỗi không xác định khi gọi AI.';
+      void loadProviders();
       appendMessage(activeDoc.id, {
         id: `e-${Date.now()}`,
         role: 'error',
         content: msg,
         createdAt: new Date().toISOString(),
       });
-      if (/api key|chưa có/i.test(msg)) {
-        setShowSettings(true);
-      }
     } finally {
       setIsLoading(false);
     }
@@ -224,10 +416,12 @@ export function AiAssistantDrawer({
   return (
     <aside className="saved-drawer ai-drawer">
       <div className="drawer-header">
-        <strong className="ai-drawer-title">
-          <Sparkles size={15} />
-          <span>Trợ lý AI</span>
-        </strong>
+        <div className="ai-drawer-title">
+          <span className="ai-title-badge" aria-hidden="true">
+            <Sparkles size={13} />
+          </span>
+          <strong>Trợ lý AI</strong>
+        </div>
         <div className="drawer-header-actions">
           {activeDoc && messages.length > 0 && (
             <button
@@ -243,86 +437,98 @@ export function AiAssistantDrawer({
           )}
           <button
             type="button"
-            className={`icon-btn ${showSettings ? 'is-tinted' : ''}`}
-            onClick={() => setShowSettings((v) => !v)}
-            title="Cài đặt model & API key"
+            className="icon-btn"
+            onClick={onClose}
+            title="Đóng sidebar AI"
           >
-            <Settings size={15} />
-          </button>
-          <button type="button" className="icon-btn" onClick={onClose} title="Đóng ngăn AI">
             <X size={17} />
           </button>
         </div>
       </div>
 
-      {/* Compact Model Selector */}
-      <div className="ai-model-bar">
-        <select
-          className="ai-model-select"
-          value={effectiveProvider}
-          onChange={(e) => onProviderChange(e.target.value as AIProviderId)}
-          aria-label="Chọn model AI"
-        >
-          {PROVIDER_OPTIONS.map((opt) => (
-            <option key={opt.id} value={opt.id}>
-              {opt.label}
-            </option>
-          ))}
-        </select>
-        <div className="ai-model-meta">
-          <span className="ai-tier-pill is-free">Miễn phí</span>
-          <span className="ai-tier-desc">{currentMeta.tierLabel}</span>
+      {/* Model selector (reads status directly from reader/.env — zero key input on UI) */}
+      <div className="ai-model-section">
+        <div className="ai-model-row">
+          <select
+            className="ai-model-select"
+            value={selectedProvider.id}
+            onChange={(e) => onProviderChange(e.target.value as AIProviderId)}
+            aria-label="Chọn model AI"
+          >
+            {providers.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.label} {p.configured ? '✓ Sẵn sàng' : '• Cần key .env'}
+              </option>
+            ))}
+          </select>
+          <button
+            type="button"
+            className="icon-btn-sm ai-env-refresh"
+            onClick={() => void loadProviders()}
+            title="Kiểm tra lại key trong file reader/.env"
+          >
+            <RefreshCw size={13} className={isCheckingEnv ? 'spin' : ''} />
+          </button>
+        </div>
+        <div className="ai-model-status-line">
+          <span
+            className={`ai-status-dot ${
+              selectedProvider.configured ? 'is-ready' : 'is-missing'
+            }`}
+          />
+          <span>
+            {selectedProvider.configured
+              ? `${selectedProvider.tierLabel} · Đã sẵn sàng`
+              : `${selectedProvider.tierLabel} · Chưa gắn key`}
+          </span>
         </div>
       </div>
 
-      {/* Collapsible API Key / Local Settings */}
-      {showSettings && (
-        <div className="ai-settings-box">
-          {currentMeta.requiresKey ? (
-            <>
-              <div className="ai-settings-row">
-                <label htmlFor="ai-key-input">API Key (Miễn phí)</label>
-                {currentMeta.keyUrl && (
-                  <a
-                    href={currentMeta.keyUrl}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="ai-key-link"
-                  >
-                    {currentMeta.keyUrlLabel} <ExternalLink size={11} />
-                  </a>
-                )}
-              </div>
-              <input
-                id="ai-key-input"
-                type="password"
-                value={currentKey}
-                onChange={(e) => onApiKeyChange(effectiveProvider, e.target.value)}
-                placeholder={currentMeta.placeholder ?? 'Dán API key...'}
-              />
-              <p className="ai-settings-note">
-                Key chỉ lưu cục bộ trên trình duyệt của bạn (<code>localStorage</code>).
-              </p>
-            </>
-          ) : (
-            <>
-              <label htmlFor="ollama-model-input">Tên model Ollama trên máy</label>
-              <input
-                id="ollama-model-input"
-                type="text"
-                value={ollamaModel}
-                onChange={(e) => onOllamaModelChange(e.target.value)}
-                placeholder="qwen2.5:7b"
-              />
-              <p className="ai-settings-note">
-                Cần cài và chạy Ollama tại <code>http://localhost:11434</code> (ví dụ: <code>ollama run qwen2.5:7b</code>).
-              </p>
-            </>
-          )}
+      {/* Answer scope switch */}
+      <div className="ai-scope-bar">
+        <div
+          className="ai-scope-segmented"
+          role="group"
+          aria-label="Phạm vi nguồn trả lời"
+        >
+          <button
+            type="button"
+            className={groundingMode === 'internal-only' ? 'is-active' : ''}
+            onClick={() => onGroundingModeChange('internal-only')}
+          >
+            <FileText size={13} />
+            <span>Chỉ trong file</span>
+          </button>
+          <button
+            type="button"
+            className={groundingMode === 'with-web-sources' ? 'is-active' : ''}
+            onClick={() => onGroundingModeChange('with-web-sources')}
+          >
+            <Globe size={13} />
+            <span>Kèm nguồn uy tín</span>
+          </button>
+        </div>
+        <p className="ai-scope-desc">
+          {groundingMode === 'internal-only'
+            ? 'Chỉ trích xuất và trả lời dựa trên nội dung trong file tải lên.'
+            : selectedProvider.supportsWebSearch
+              ? 'Ưu tiên file tải lên, kết hợp Google Search dẫn link nguồn uy tín.'
+              : 'Model này không tự tìm web trực tiếp — chọn Gemini để có link trích dẫn.'}
+        </p>
+      </div>
+
+      {/* Calm server .env notice when the selected model lacks its key */}
+      {!selectedProvider.configured && (
+        <div className="ai-config-notice" role="status">
+          <Info size={14} className="ai-config-notice-icon" />
+          <span>
+            Điền <code>{selectedProvider.envVarName}</code> vào file{' '}
+            <code>reader/.env</code> rồi bấm làm mới — không cần khởi động lại.
+          </span>
         </div>
       )}
 
-      {/* Quick Action Buttons */}
+      {/* Quick actions */}
       <div className="ai-quick-actions">
         <button
           type="button"
@@ -340,38 +546,89 @@ export function AiAssistantDrawer({
           onClick={() => void runAction('auto-frame')}
         >
           <Frame size={13} />
-          <span>AI tự đóng khung đoạn chính</span>
+          <span>Đóng khung đoạn cốt lõi</span>
         </button>
+        {groundingMode === 'with-web-sources' && (
+          <button
+            type="button"
+            className="ai-action-btn is-web"
+            disabled={isLoading || !activeDoc}
+            onClick={() =>
+              void runAction('ask', {
+                forceMode: 'with-web-sources',
+                userLabel: 'Đối chiếu quy định & nguồn uy tín liên quan',
+                question:
+                  'Hãy đối chiếu các điểm chính, thuật ngữ hoặc căn cứ pháp lý/chuẩn mực trong tài liệu này với nguồn uy tín chính thức hiện hành.',
+              })
+            }
+          >
+            <Globe size={13} />
+            <span>Kiểm chứng nguồn ngoài</span>
+          </button>
+        )}
       </div>
 
-      {/* Scrollable Chat History */}
+      {/* Chat history */}
       <div className="ai-chat-list">
         {!activeDoc ? (
           <div className="ai-empty-hint">
-            <p>
-              Bạn có thể dán <strong>API Key</strong> ở ô Cài đặt phía trên ngay bây giờ.
+            <p className="ai-empty-lead">
+              Mọi API key đều cấu hình tập trung trong file <code>reader/.env</code>.
             </p>
-            <p className="ai-empty-sub">
-              Chọn một tài liệu bên trái để bắt đầu phân tích.
+            <p>
+              Chọn một tài liệu bên trái hoặc kéo thả file vào vùng đọc để bắt
+              đầu hỏi đáp nội bộ hoặc đối chiếu nguồn uy tín.
             </p>
           </div>
         ) : messages.length === 0 ? (
           <div className="ai-empty-hint">
-            <p>
-              Chọn <strong>Tóm tắt điểm chính</strong> hoặc <strong>AI tự đóng khung đoạn chính</strong> ở trên, hoặc hỏi trực tiếp về nội dung tài liệu.
+            <p className="ai-empty-lead">
+              Sẵn sàng phân tích <strong>{activeDoc.fileName}</strong>
             </p>
-            <p className="ai-empty-sub">
-              Mẹo: Bôi đen bất kỳ đoạn chữ nào trên trang đọc và bấm <strong>Hỏi AI</strong> để được giải thích ngay.
+            <p>
+              Dùng nút tác vụ nhanh phía trên, đặt câu hỏi bên dưới, hoặc bôi đen
+              bất kỳ đoạn chữ nào rồi bấm <strong>Hỏi Gemini</strong>.
             </p>
           </div>
         ) : (
           messages.map((m) => (
             <div key={m.id} className={`ai-msg is-${m.role}`}>
-              <div className="ai-msg-content">{m.content}</div>
+              {m.role === 'assistant' ? (
+                <>
+                  <div className="ai-msg-mode-row">
+                    {m.groundingMode && (
+                      <span
+                        className={`ai-mode-badge ${
+                          m.groundingMode === 'with-web-sources'
+                            ? 'is-web'
+                            : 'is-internal'
+                        }`}
+                      >
+                        {m.groundingMode === 'with-web-sources' ? (
+                          <>
+                            <Globe size={11} /> Kèm nguồn uy tín
+                          </>
+                        ) : (
+                          <>
+                            <FileText size={11} /> Nội bộ tài liệu
+                          </>
+                        )}
+                      </span>
+                    )}
+                    {m.modelUsed && (
+                      <span className="ai-model-chip">{m.modelUsed}</span>
+                    )}
+                  </div>
+                  <SafeMarkdown content={m.content} />
+                </>
+              ) : (
+                <div className="ai-msg-content">{m.content}</div>
+              )}
+
               {m.suggestedFrames && m.suggestedFrames.length > 0 && (
                 <div className="ai-frames-list">
                   <div className="ai-frames-heading">
-                    Đã đóng khung {m.suggestedFrames.length} đoạn quan trọng:
+                    Đã đóng khung {m.suggestedFrames.length} đoạn quan trọng
                   </div>
                   {m.suggestedFrames.map((f) => (
                     <button
@@ -380,13 +637,32 @@ export function AiAssistantDrawer({
                       className="ai-frame-chip"
                       onClick={() => onJumpToBlock(f.blockId)}
                     >
-                      <strong>[{f.blockId}]</strong> {f.reason}
+                      <span className="ai-frame-id">{f.blockId}</span>
+                      <span>{f.reason}</span>
                     </button>
                   ))}
                 </div>
               )}
-              {m.modelUsed && (
-                <div className="ai-msg-meta">{m.modelUsed}</div>
+
+              {m.sources && m.sources.length > 0 && (
+                <div className="ai-sources-list">
+                  <div className="ai-sources-heading">Nguồn uy tín tham khảo</div>
+                  {m.sources.map((src) => (
+                    <a
+                      key={src.uri}
+                      href={src.uri}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="ai-source-link"
+                    >
+                      <span className="ai-source-title">{src.title}</span>
+                      <span className="ai-source-domain">
+                        {formatHostname(src.uri)}
+                        <ExternalLink size={10} />
+                      </span>
+                    </a>
+                  ))}
+                </div>
               )}
             </div>
           ))
@@ -395,13 +671,17 @@ export function AiAssistantDrawer({
         {isLoading && (
           <div className="ai-msg is-loading">
             <div className="simple-spinner" />
-            <span>Đang phân tích tài liệu...</span>
+            <span>
+              {groundingMode === 'with-web-sources'
+                ? 'Đang đọc tài liệu & tra cứu nguồn uy tín...'
+                : 'Đang đọc nội bộ tài liệu...'}
+            </span>
           </div>
         )}
         <div ref={scrollEndRef} />
       </div>
 
-      {/* Bottom Q&A Input */}
+      {/* Bottom Q&A input */}
       <form className="ai-input-bar" onSubmit={handleSubmit}>
         <input
           type="text"
@@ -409,8 +689,10 @@ export function AiAssistantDrawer({
           onChange={(e) => setQuestion(e.target.value)}
           placeholder={
             activeDoc
-              ? 'Hỏi bất kỳ điều gì về tài liệu này...'
-              : 'Chọn một tài liệu bên trái để đặt câu hỏi...'
+              ? groundingMode === 'with-web-sources'
+                ? 'Hỏi hoặc kiểm chứng với nguồn uy tín...'
+                : 'Hỏi thông tin bên trong tài liệu...'
+              : 'Mở một tài liệu để đặt câu hỏi...'
           }
           disabled={isLoading || !activeDoc}
         />

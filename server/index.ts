@@ -4,13 +4,18 @@ import multer from 'multer';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import type { FolderTreeNode } from '../src/types/document.ts';
+import type { BlockFrameMark, FolderTreeNode, ParsedDocument } from '../src/types/document.ts';
 import { parseDocumentFromPath } from './parsers/documentParser.ts';
+import { buildDocxBuffer } from './exporters/docxExporter.ts';
 import {
   analyzeWithAI,
   listAIProviders,
+  reloadLocalEnv,
   type AIAnalyzeRequest,
+  type AIGroundingMode,
 } from './ai/aiService.ts';
+
+reloadLocalEnv();
 
 const app = express();
 const PORT = Number(process.env.PORT) || 3001;
@@ -131,12 +136,12 @@ app.get('/api/library/tree', async (req, res) => {
     return;
   }
 
-  try {
-    const requestedRoot =
-      typeof req.query.dir === 'string' && req.query.dir.trim()
-        ? req.query.dir.trim()
-        : DEFAULT_CORPUS_DIR;
+  const explicitDir =
+    typeof req.query.dir === 'string' ? req.query.dir.trim() : '';
+  const isDefaultLookup = !explicitDir || explicitDir === DEFAULT_CORPUS_DIR;
+  const requestedRoot = explicitDir || DEFAULT_CORPUS_DIR;
 
+  try {
     const resolvedRoot = path.resolve(requestedRoot);
     const stat = await fs.stat(resolvedRoot);
     if (!stat.isDirectory()) {
@@ -151,6 +156,15 @@ app.get('/api/library/tree', async (req, res) => {
       tree: scanned.node,
     });
   } catch (err) {
+    const code = (err as NodeJS.ErrnoException)?.code;
+    if (isDefaultLookup && code === 'ENOENT') {
+      res.json({
+        rootPath: '',
+        totalFiles: 0,
+        tree: null,
+      });
+      return;
+    }
     const message = err instanceof Error ? err.message : 'Không thể đọc thư mục.';
     res.status(404).json({
       error: `Không tìm thấy hoặc không thể truy cập thư mục: ${message}`,
@@ -225,32 +239,92 @@ app.post('/api/documents/upload', upload.array('files', 30), async (req, res) =>
   res.json({ documents: results, errors });
 });
 
+app.post('/api/documents/export-docx', async (req, res) => {
+  try {
+    const body = req.body as {
+      document?: Pick<ParsedDocument, 'fileName' | 'extension' | 'wordCount' | 'blocks'>;
+      frameMarks?: BlockFrameMark[];
+    };
+
+    if (!body?.document?.fileName || !Array.isArray(body.document.blocks)) {
+      res.status(400).json({ error: 'Thiếu dữ liệu tài liệu để chuyển sang Word.' });
+      return;
+    }
+
+    const buffer = await buildDocxBuffer(
+      body.document,
+      Array.isArray(body.frameMarks) ? body.frameMarks : []
+    );
+
+    const baseName = body.document.fileName.replace(/\.[^.]+$/, '') || 'tai-lieu';
+    const safeAscii =
+      baseName
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .replace(/[^a-zA-Z0-9_-]+/g, '-')
+        .replace(/^-+|-+$/g, '') || 'tai-lieu';
+    const utf8FileName = encodeURIComponent(`${baseName}.docx`);
+
+    res.setHeader(
+      'Content-Type',
+      'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+    );
+    res.setHeader(
+      'Content-Disposition',
+      `attachment; filename="${safeAscii}.docx"; filename*=UTF-8''${utf8FileName}`
+    );
+    res.setHeader('Content-Length', String(buffer.length));
+    res.send(buffer);
+  } catch (err) {
+    const message =
+      err instanceof Error ? err.message : 'Lỗi không xác định khi xuất file Word.';
+    res.status(500).json({ error: `Không thể chuyển sang Word: ${message}` });
+  }
+});
+
 app.get('/api/ai/providers', (_req, res) => {
   res.json({ providers: listAIProviders() });
+});
+
+app.get('/api/ai/status', (_req, res) => {
+  const providers = listAIProviders();
+  res.json({
+    configured: providers.some((p) => p.id !== 'ollama-local' && p.configured),
+    providers,
+  });
 });
 
 app.post('/api/ai/analyze', async (req, res) => {
   try {
     const body = req.body as Partial<AIAnalyzeRequest>;
-    if (!body?.provider || !body?.action || !body?.document?.fileName || !Array.isArray(body?.document?.blocks)) {
-      res.status(400).json({ error: 'Thiếu thông tin tài liệu hoặc model AI cần gọi.' });
+    if (
+      !body?.action ||
+      !body?.document?.fileName ||
+      !Array.isArray(body?.document?.blocks)
+    ) {
+      res.status(400).json({ error: 'Thiếu thông tin tài liệu cần phân tích.' });
       return;
     }
 
+    const groundingMode: AIGroundingMode =
+      body.groundingMode === 'with-web-sources'
+        ? 'with-web-sources'
+        : 'internal-only';
+
     const result = await analyzeWithAI({
-      provider: body.provider,
-      apiKey: typeof body.apiKey === 'string' ? body.apiKey : undefined,
-      ollamaModel: typeof body.ollamaModel === 'string' ? body.ollamaModel : undefined,
-      ollamaUrl: typeof body.ollamaUrl === 'string' ? body.ollamaUrl : undefined,
+      provider: typeof body.provider === 'string' ? body.provider : 'gemini-2.5-flash',
+      groundingMode,
       action: body.action,
       question: typeof body.question === 'string' ? body.question : undefined,
-      selectedText: typeof body.selectedText === 'string' ? body.selectedText : undefined,
+      selectedText:
+        typeof body.selectedText === 'string' ? body.selectedText : undefined,
       document: body.document,
     });
 
     res.json(result);
   } catch (err) {
-    const message = err instanceof Error ? err.message : 'Lỗi không xác định khi gọi AI.';
+    const message =
+      err instanceof Error ? err.message : 'Lỗi không xác định khi gọi AI.';
     res.status(400).json({ error: message });
   }
 });

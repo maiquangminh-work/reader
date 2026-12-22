@@ -1,7 +1,11 @@
 import type {
   AIActionType,
+  AIGroundingMode,
   AIProviderId,
+  AIProviderStatus,
+  AISourceCitation,
   AISuggestedFrame,
+  BlockFrameMark,
   FolderTreeNode,
   ParsedDocument,
 } from '../types/document.ts';
@@ -80,17 +84,86 @@ export async function uploadDocuments(files: File[]): Promise<{
   };
 }
 
+export async function exportDocumentToWord(
+  doc: ParsedDocument,
+  frameMarks: BlockFrameMark[]
+): Promise<void> {
+  const res = await fetch('/api/documents/export-docx', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      document: {
+        fileName: doc.fileName,
+        extension: doc.extension,
+        wordCount: doc.wordCount,
+        blocks: doc.blocks,
+      },
+      frameMarks: frameMarks.filter((f) => f.docId === doc.id),
+    }),
+  });
+
+  if (!res.ok) {
+    const fallback = await parseJsonSafe<{ error?: string }>(
+      res,
+      'Không thể chuyển tài liệu sang Word (.docx).'
+    );
+    throw new Error(fallback.error ?? 'Không thể chuyển tài liệu sang Word (.docx).');
+  }
+
+  const blob = await res.blob();
+  const baseName = doc.fileName.replace(/\.[^.]+$/, '') || 'tai-lieu';
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `${baseName}.docx`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+}
+
+export async function fetchAIProviders(): Promise<AIProviderStatus[]> {
+  const res = await fetch('/api/ai/providers');
+  const data = await parseJsonSafe<{ providers?: AIProviderStatus[] }>(
+    res,
+    'Không thể tải danh sách model AI.'
+  );
+  if (!res.ok) {
+    throw new Error(data.error ?? 'Không thể tải danh sách model AI.');
+  }
+  return data.providers ?? [];
+}
+
+export interface AIStatusResponse {
+  configured: boolean;
+  providers: AIProviderStatus[];
+}
+
+export async function fetchAIStatus(): Promise<AIStatusResponse> {
+  const res = await fetch('/api/ai/status');
+  const data = await parseJsonSafe<AIStatusResponse>(
+    res,
+    'Không thể kiểm tra trạng thái model AI.'
+  );
+  if (!res.ok) {
+    throw new Error(data.error ?? 'Không thể kiểm tra trạng thái model AI.');
+  }
+  return data;
+}
+
 export interface AIAnalyzeApiResponse {
   answer: string;
   suggestedFrames?: AISuggestedFrame[];
+  sources?: AISourceCitation[];
+  searchQueries?: string[];
+  groundingMode: AIGroundingMode;
   modelUsed: string;
   provider: AIProviderId;
 }
 
 export async function analyzeDocumentWithAI(payload: {
   provider: AIProviderId;
-  apiKey?: string;
-  ollamaModel?: string;
+  groundingMode: AIGroundingMode;
   action: AIActionType;
   question?: string;
   selectedText?: string;

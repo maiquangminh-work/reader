@@ -2,7 +2,9 @@ import { useEffect, useRef, useState } from 'react';
 import {
   Bookmark,
   Eye,
+  FileDown,
   FileText,
+  Layers,
   MousePointer,
   PanelLeftOpen,
   Search,
@@ -12,6 +14,7 @@ import {
   X,
 } from 'lucide-react';
 import { MARK_COLORS, MARK_COLOR_LIST } from '../constants/highlightCategories.ts';
+import { exportDocumentToWord } from '../services/documentApi.ts';
 import type {
   BlockFrameMark,
   DocumentBlock,
@@ -76,10 +79,16 @@ interface ReadingCanvasProps {
   onCloseOpenDoc: (docId: string) => void;
   onUploadFiles: (files: File[]) => void;
   onQuickOpenSample: () => void;
+  hasLibraryFiles: boolean;
 }
 
 function escapeRegExp(str: string): string {
   return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function stripExtension(fileName: string): string {
+  const idx = fileName.lastIndexOf('.');
+  return idx > 0 ? fileName.slice(0, idx) : fileName;
 }
 
 function renderFormattedText(
@@ -218,9 +227,12 @@ export function ReadingCanvas({
   onCloseOpenDoc,
   onUploadFiles,
   onQuickOpenSample,
+  hasLibraryFiles,
 }: ReadingCanvasProps) {
   const [miniBar, setMiniBar] = useState<SelectionMiniBar | null>(null);
   const [isDragOver, setIsDragOver] = useState(false);
+  const [isExportingWord, setIsExportingWord] = useState(false);
+  const [exportError, setExportError] = useState<string | null>(null);
   const viewportRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -232,6 +244,10 @@ export function ReadingCanvas({
   }, [activeBlockId]);
 
   useEffect(() => {
+    setExportError(null);
+  }, [activeDoc?.id]);
+
+  useEffect(() => {
     const clearOnScroll = () => setMiniBar(null);
     const vp = viewportRef.current;
     vp?.addEventListener('scroll', clearOnScroll, { passive: true });
@@ -241,6 +257,21 @@ export function ReadingCanvas({
   const docFrames = activeDoc ? frameMarks.filter((f) => f.docId === activeDoc.id) : [];
   const docInlines = activeDoc ? inlineMarks.filter((m) => m.docId === activeDoc.id) : [];
   const totalDocMarks = docFrames.length + docInlines.length;
+
+  const handleExportWord = async () => {
+    if (!activeDoc || isExportingWord) return;
+    setIsExportingWord(true);
+    setExportError(null);
+    try {
+      await exportDocumentToWord(activeDoc, frameMarks);
+    } catch (err) {
+      setExportError(
+        err instanceof Error ? err.message : 'Không thể chuyển sang file Word.'
+      );
+    } finally {
+      setIsExportingWord(false);
+    }
+  };
 
   const handleMouseUpOnDocument = () => {
     if (!activeDoc || toolMode === 'frame-painter') return;
@@ -303,6 +334,10 @@ export function ReadingCanvas({
 
   const visibleBlocks: DocumentBlock[] = activeDoc
     ? activeDoc.blocks.filter((blk) => {
+        if (blk.kind === 'page-break') {
+          return !showOnlyMarked && searchQuery.trim().length < 2;
+        }
+
         if (activeSheetFilter !== 'all' && blk.sheetName && blk.sheetName !== activeSheetFilter) {
           return false;
         }
@@ -326,7 +361,7 @@ export function ReadingCanvas({
       })
     : [];
 
-  const fontSizePx = 17 + fontSizeStep * 1.5;
+  const fontSizePx = 16.5 + fontSizeStep * 1.5;
 
   return (
     <main
@@ -343,7 +378,7 @@ export function ReadingCanvas({
         if (files.length > 0) onUploadFiles(files);
       }}
     >
-      {/* Top Unified Minimalist Header */}
+      {/* Row 1: Primary Document Tabs & Key Actions */}
       <header className="minimal-topbar">
         <div className="topbar-left">
           {!isLeftSidebarOpen && (
@@ -366,6 +401,7 @@ export function ReadingCanvas({
                   onClick={() => onSelectOpenDoc(doc.id)}
                   title={doc.fileName}
                 >
+                  <FileText size={13} className="clean-tab-icon" />
                   <span className="clean-tab-name">{doc.fileName}</span>
                   <button
                     type="button"
@@ -374,6 +410,7 @@ export function ReadingCanvas({
                       e.stopPropagation();
                       onCloseOpenDoc(doc.id);
                     }}
+                    title="Đóng tab"
                   >
                     <X size={13} />
                   </button>
@@ -381,36 +418,79 @@ export function ReadingCanvas({
               ))}
             </div>
           ) : (
-            <span className="topbar-placeholder">Chọn tài liệu bên trái hoặc kéo thả file vào đây</span>
+            <span className="topbar-placeholder">
+              Chọn tài liệu bên trái hoặc kéo thả file vào đây
+            </span>
           )}
         </div>
 
         <div className="topbar-right">
           {activeDoc && (
             <>
-              {/* Mode Switcher: Quét chọn từ vs Đóng khung đoạn */}
-            <div className="tool-segmented" role="group" aria-label="Công cụ đánh dấu">
+              <button
+                type="button"
+                className="export-word-btn"
+                onClick={() => void handleExportWord()}
+                disabled={isExportingWord}
+                title="Chuyển toàn bộ tài liệu hiện tại sang file Word (.docx) chuẩn đẹp"
+              >
+                {isExportingWord ? (
+                  <span className="btn-spinner" />
+                ) : (
+                  <FileDown size={14} />
+                )}
+                <span>{isExportingWord ? 'Đang xuất...' : 'Tải Word (.docx)'}</span>
+              </button>
+
+              <button
+                type="button"
+                className={`pill-toggle ${isSavedDrawerOpen ? 'is-on' : ''}`}
+                onClick={onToggleSavedDrawer}
+                title="Xem danh sách các khung & từ đã đánh dấu"
+              >
+                <Bookmark size={14} />
+                <span>Đã lưu ({totalDocMarks})</span>
+              </button>
+            </>
+          )}
+
+          <button
+            type="button"
+            className={`pill-toggle ai-topbar-btn ${isAiDrawerOpen ? 'is-on' : ''}`}
+            onClick={onToggleAiDrawer}
+            title="Mở sidebar Trợ lý AI"
+          >
+            <Sparkles size={14} />
+            <span>Trợ lý AI</span>
+          </button>
+        </div>
+      </header>
+
+      {/* Row 2: Contextual Reading & Annotation Ribbon (only when a document is open) */}
+      {activeDoc && (
+        <div className="reading-ribbon" role="toolbar" aria-label="Công cụ đọc và đánh dấu">
+          <div className="ribbon-group">
+            <div className="tool-segmented" role="group" aria-label="Chế độ thao tác">
               <button
                 type="button"
                 className={toolMode === 'select-text' ? 'is-active' : ''}
                 onClick={() => onToolModeChange('select-text')}
                 title="Quét chuột chọn từ để Bôi đậm hoặc Tô màu"
               >
-                <MousePointer size={14} />
-                <span>Chọn từ / Bôi đậm</span>
+                <MousePointer size={13} />
+                <span>Chọn từ</span>
               </button>
               <button
                 type="button"
                 className={toolMode === 'frame-painter' ? 'is-active' : ''}
                 onClick={() => onToolModeChange('frame-painter')}
-                title="Nhấp trực tiếp vào đoạn văn hoặc bảng bất kỳ để đóng khung highlight"
+                title="Nhấp trực tiếp vào đoạn văn hoặc bảng để đóng khung highlight"
               >
-                <Square size={14} />
-                <span>Đóng khung đoạn</span>
+                <Square size={13} />
+                <span>Đóng khung</span>
               </button>
             </div>
 
-            {/* Color Swatches */}
             <div className="color-swatches" title="Màu đánh dấu">
               {MARK_COLOR_LIST.map((c) => (
                 <button
@@ -423,48 +503,44 @@ export function ReadingCanvas({
                 />
               ))}
             </div>
+          </div>
 
-            <div className="topbar-divider" />
-
-            {/* Search */}
+          <div className="ribbon-group ribbon-group-right">
             <div className="compact-search">
-              <Search size={14} />
+              <Search size={13} />
               <input
                 type="text"
                 value={searchQuery}
                 onChange={(e) => onSearchChange(e.target.value)}
-                placeholder="Tìm từ..."
+                placeholder="Tìm trong tài liệu..."
               />
               {searchQuery && (
-                <button type="button" onClick={() => onSearchChange('')}>
+                <button type="button" onClick={() => onSearchChange('')} title="Xóa tìm kiếm">
                   <X size={12} />
                 </button>
               )}
             </div>
 
-            {/* Filter only marked */}
             <button
               type="button"
-              className={`pill-toggle ${showOnlyMarked ? 'is-on' : ''}`}
+              className={`pill-toggle is-compact ${showOnlyMarked ? 'is-on' : ''}`}
               onClick={onToggleShowOnlyMarked}
-              title="Chỉ hiện các đoạn bạn đã đóng khung hoặc bôi đậm"
+              title="Chỉ hiện các đoạn đã đóng khung hoặc bôi đậm"
             >
-              <Eye size={14} />
-              <span>Chỉ xem đã đánh dấu</span>
+              <Eye size={13} />
+              <span>Đã đánh dấu</span>
             </button>
 
-            {/* Optional subtle auto hint */}
             <button
               type="button"
-              className={`pill-toggle ${showAutoHints ? 'is-on' : ''}`}
+              className={`pill-toggle is-compact ${showAutoHints ? 'is-on' : ''}`}
               onClick={onToggleShowAutoHints}
-              title="Bật/tắt vạch gợi ý điểm chính tự động bên lề trái"
+              title="Bật/tắt vạch gợi ý điểm chính bên lề trái"
             >
-              <Sparkles size={14} />
+              <Sparkles size={13} />
               <span>Gợi ý lề</span>
             </button>
 
-            {/* Font size */}
             <div className="font-controls">
               <button type="button" onClick={() => onAdjustFontSize(-1)} title="Thu nhỏ chữ">
                 A-
@@ -473,34 +549,11 @@ export function ReadingCanvas({
                 A+
               </button>
             </div>
-
-              {/* Saved Marks Drawer button */}
-              <button
-                type="button"
-                className={`pill-toggle ${isSavedDrawerOpen ? 'is-on' : ''}`}
-                onClick={onToggleSavedDrawer}
-                title="Xem danh sách các khung & từ đã bôi đậm"
-              >
-                <Bookmark size={14} />
-                <span>Đã lưu ({totalDocMarks})</span>
-              </button>
-            </>
-          )}
-
-          {/* AI Assistant Drawer button — always visible */}
-          <button
-            type="button"
-            className={`pill-toggle ai-topbar-btn ${isAiDrawerOpen ? 'is-on' : ''}`}
-            onClick={onToggleAiDrawer}
-            title="Mở trợ lý AI đọc & phân tích văn bản"
-          >
-            <Sparkles size={14} />
-            <span>Trợ lý AI</span>
-          </button>
+          </div>
         </div>
-      </header>
+      )}
 
-      {/* Excel Sheet selector (only appears on multi-sheet Excel files) */}
+      {/* Excel Sheet selector */}
       {activeDoc?.sheetNames && activeDoc.sheetNames.length > 1 && (
         <div className="clean-sheet-bar">
           <button
@@ -523,14 +576,14 @@ export function ReadingCanvas({
         </div>
       )}
 
-      {/* Subtle mode hint banner when Frame Painter mode is active */}
+      {/* Frame painter banner */}
       {activeDoc && toolMode === 'frame-painter' && (
         <div className="frame-mode-banner">
           <span>
             Đang bật chế độ <strong>Đóng khung đoạn</strong> — Nhấp vào bất kỳ đoạn văn hoặc bảng nào để đóng/bỏ khung màu.
           </span>
           <button type="button" onClick={() => onToolModeChange('select-text')}>
-            Xong (Về chế độ chọn từ)
+            Xong
           </button>
         </div>
       )}
@@ -581,7 +634,7 @@ export function ReadingCanvas({
             onClick={applyFrameFromSelection}
             title="Đóng khung toàn bộ đoạn chứa câu này"
           >
-            <Square size={13} /> Khung cả đoạn
+            <Square size={13} /> Khung đoạn
           </button>
 
           <div className="minibar-sep" />
@@ -595,14 +648,14 @@ export function ReadingCanvas({
               setMiniBar(null);
               onAskAiAboutSelection(selected);
             }}
-            title="Hỏi AI giải thích đoạn chữ này"
+            title="Hỏi Gemini giải thích đoạn chữ này"
           >
-            <Sparkles size={13} /> Hỏi AI
+            <Sparkles size={13} /> Hỏi Gemini
           </button>
         </div>
       )}
 
-      {/* Clean Centered Reading Viewport */}
+      {/* Reading Viewport */}
       <div
         className="clean-viewport"
         ref={viewportRef}
@@ -611,27 +664,34 @@ export function ReadingCanvas({
         {isParsingDoc && (
           <div className="simple-status-box">
             <div className="simple-spinner" />
-            <span>Đang mở tài liệu...</span>
+            <span>Đang chuẩn hóa bố cục tài liệu sang dạng Word...</span>
           </div>
         )}
 
         {parseError && <div className="simple-error-box">{parseError}</div>}
+        {exportError && <div className="simple-error-box">{exportError}</div>}
 
         {!activeDoc && !isParsingDoc && (
-          <div className="minimal-empty-state">
-            <FileText size={34} strokeWidth={1.5} />
-            <h2>Không gian đọc tài liệu tối giản</h2>
-            <p>
-              Hỗ trợ đọc trực tiếp Word (<code>.doc</code>, <code>.docx</code>), Excel (<code>.xls</code>,{' '}
-              <code>.xlsx</code>), <code>.pdf</code>, <code>.txt</code>, <code>.md</code>.
-              <br />
-              Quét chọn bất kỳ từ nào để <strong>Bôi đậm / Tô màu</strong>, hoặc bấm <strong>Đóng khung</strong> để đánh dấu cả đoạn quan trọng.
+          <div className="editorial-empty-card">
+            <div className="empty-icon-wrap" aria-hidden="true">
+              <FileText size={24} strokeWidth={1.6} />
+            </div>
+            <h1 className="empty-title">Đọc mượt &amp; chuyển mọi tài liệu sang Word</h1>
+            <p className="empty-lead">
+              Kéo thả hoặc chọn file bất kỳ — hệ thống tự động dựng lại bảng biểu, tiêu đề, ngắt trang thành tờ giấy đọc gọn gàng và cho phép xuất sang <strong>.docx</strong> chỉ với một chạm.
             </p>
+            <div className="empty-format-list" aria-label="Định dạng hỗ trợ">
+              <span>.pdf</span>
+              <span>.docx</span>
+              <span>.doc</span>
+              <span>.xlsx</span>
+              <span>.xls</span>
+              <span>.csv</span>
+              <span>.md</span>
+              <span>.txt</span>
+            </div>
             <div className="empty-actions">
-              <button type="button" className="btn-primary" onClick={onQuickOpenSample}>
-                Mở tài liệu mẫu từ thư mục CTKTM
-              </button>
-              <label className="btn-outline">
+              <label className="btn-primary">
                 <Upload size={15} />
                 <span>Chọn file từ máy</span>
                 <input
@@ -645,6 +705,30 @@ export function ReadingCanvas({
                   }}
                 />
               </label>
+              {hasLibraryFiles && (
+                <button
+                  type="button"
+                  className="btn-outline"
+                  onClick={onQuickOpenSample}
+                >
+                  Mở tài liệu mẫu
+                </button>
+              )}
+            </div>
+
+            <div className="empty-feature-grid">
+              <div className="empty-feature-item">
+                <Layers size={15} />
+                <span>Chuẩn hóa bố cục &amp; bảng biểu</span>
+              </div>
+              <div className="empty-feature-item">
+                <FileDown size={15} />
+                <span>Xuất file Word (.docx) 1 chạm</span>
+              </div>
+              <div className="empty-feature-item">
+                <Sparkles size={15} />
+                <span>Gemini nội bộ &amp; nguồn uy tín</span>
+              </div>
             </div>
           </div>
         )}
@@ -655,9 +739,23 @@ export function ReadingCanvas({
             style={{ fontSize: `${fontSizePx}px` }}
           >
             <header className="clean-doc-header">
-              <h1>{activeDoc.fileName}</h1>
+              <div className="clean-doc-header-top">
+                <span className="doc-source-pill">
+                  Chuẩn hóa Word · Nguồn {activeDoc.extension.replace('.', '').toUpperCase()}
+                </span>
+                <button
+                  type="button"
+                  className="paper-export-link"
+                  onClick={() => void handleExportWord()}
+                  disabled={isExportingWord}
+                >
+                  <FileDown size={13} />
+                  <span>{isExportingWord ? 'Đang chuyển...' : 'Chuyển & tải Word (.docx)'}</span>
+                </button>
+              </div>
+              <h1 title={activeDoc.fileName}>{stripExtension(activeDoc.fileName)}</h1>
               <div className="clean-doc-meta">
-                <span>{activeDoc.extension.replace('.', '').toUpperCase()}</span>
+                <span>{activeDoc.fileName}</span>
                 <span>•</span>
                 <span>{activeDoc.wordCount.toLocaleString('vi-VN')} từ</span>
                 <span>•</span>
@@ -672,6 +770,14 @@ export function ReadingCanvas({
                 </p>
               ) : (
                 visibleBlocks.map((blk) => {
+                  if (blk.kind === 'page-break') {
+                    return (
+                      <div key={blk.id} className="clean-page-divider" aria-label={blk.text}>
+                        <span>{blk.text}</span>
+                      </div>
+                    );
+                  }
+
                   const frame = docFrames.find((f) => f.blockId === blk.id);
                   const frameColor = frame ? MARK_COLORS[frame.color] : null;
                   const blockInlines = docInlines.filter((m) => m.blockId === blk.id);
@@ -717,6 +823,13 @@ export function ReadingCanvas({
                     : undefined;
 
                   if (blk.kind === 'table' && blk.rows) {
+                    const colCount = Math.max(1, ...blk.rows.map((r) => r.length));
+                    const maxCellLen = blk.rows.reduce(
+                      (max, row) => Math.max(max, ...row.map((c) => (c ?? '').trim().length)),
+                      0
+                    );
+                    const isCompactGrid = colCount >= 4 && maxCellLen <= 16;
+
                     return (
                       <div
                         key={blk.id}
@@ -745,20 +858,22 @@ export function ReadingCanvas({
                         </button>
 
                         <div className="clean-table-scroll">
-                          <table className="clean-table">
+                          <table className={`clean-table ${isCompactGrid ? 'is-compact-grid' : ''}`}>
                             <tbody>
                               {blk.rows.map((row, rIdx) => (
                                 <tr key={rIdx} className={rIdx === 0 ? 'is-header-row' : ''}>
-                                  {row.map((cell, cIdx) => (
-                                    <td key={cIdx}>
-                                      {renderFormattedText(
-                                        cell,
-                                        searchQuery,
-                                        blockInlines,
-                                        onRemoveInlineMark
-                                      )}
-                                    </td>
-                                  ))}
+                                  {Array.from({ length: colCount }, (_, cIdx) => row[cIdx] ?? '').map(
+                                    (cell, cIdx) => (
+                                      <td key={cIdx}>
+                                        {renderFormattedText(
+                                          cell,
+                                          searchQuery,
+                                          blockInlines,
+                                          onRemoveInlineMark
+                                        )}
+                                      </td>
+                                    )
+                                  )}
                                 </tr>
                               ))}
                             </tbody>

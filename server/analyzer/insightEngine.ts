@@ -154,8 +154,17 @@ export function detectHeadingLevel(line: string): number | undefined {
   }
 
   // All uppercase short line (Vietnamese Unicode aware)
+  // Avoid mistaking single-token answer keys (e.g. "BCADBACBAA") or codes for headings
+  const isPureAnswerSequence = /^[A-D\s]+$/.test(trimmed);
   const lettersOnly = trimmed.replace(/[^a-zA-ZÀ-ỹĐđ]/g, '');
+  const hasMultipleWords = /\s+/.test(trimmed);
+  const isExplicitSingleWordHeading =
+    /^(ĐÁP ÁN|MỤC TIÊU|KẾT LUẬN|LƯU Ý|PHỤ LỤC|TỔNG HỢP|BÀI LÀM|HƯỚNG DẪN)\b/i.test(
+      trimmed
+    );
   if (
+    !isPureAnswerSequence &&
+    (hasMultipleWords || isExplicitSingleWordHeading) &&
     lettersOnly.length >= 6 &&
     trimmed.length <= 110 &&
     lettersOnly === lettersOnly.toUpperCase() &&
@@ -189,6 +198,14 @@ export function analyzeAndEnrichBlocks(rawBlocks: Omit<DocumentBlock, 'autoImpor
   const fullCorpusParts: string[] = [];
 
   const blocks: DocumentBlock[] = rawBlocks.map((raw) => {
+    if (raw.kind === 'page-break') {
+      return {
+        ...raw,
+        sectionId: currentSectionId,
+        autoImportanceScore: 0,
+      };
+    }
+
     const cleanText = raw.text.trim();
     const rowText = raw.rows ? raw.rows.map((r) => r.join(' ')).join(' ') : '';
     const combinedText = `${cleanText} ${rowText}`.trim();

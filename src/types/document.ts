@@ -22,7 +22,7 @@ export type HighlightCategory =
 export type MarkColor = 'yellow' | 'green' | 'blue' | 'pink';
 export type InlineMarkStyle = 'highlight' | 'bold' | 'bold-highlight';
 
-export type BlockKind = 'heading' | 'paragraph' | 'table' | 'list-item' | 'sheet-header' | 'code';
+export type BlockKind = 'heading' | 'paragraph' | 'table' | 'list-item' | 'sheet-header' | 'code' | 'page-break';
 
 export interface DocumentBlock {
   id: string;
@@ -118,10 +118,25 @@ export interface FolderTreeNode {
 }
 
 export type AIProviderId =
-  | 'gemini-free'
+  | 'gemini-2.5-flash'
+  | 'gemini-2.5-pro'
   | 'openrouter-deepseek'
   | 'openrouter-llama'
+  | 'openai-gpt4o-mini'
   | 'ollama-local';
+
+export interface AIProviderStatus {
+  id: AIProviderId;
+  label: string;
+  modelName: string;
+  tierLabel: string;
+  description: string;
+  envVarName: string;
+  supportsWebSearch: boolean;
+  configured: boolean;
+}
+
+export type AIGroundingMode = 'internal-only' | 'with-web-sources';
 
 export type AIActionType =
   | 'summarize'
@@ -134,11 +149,18 @@ export interface AISuggestedFrame {
   reason: string;
 }
 
+export interface AISourceCitation {
+  title: string;
+  uri: string;
+}
+
 export interface AIMessage {
   id: string;
   role: 'user' | 'assistant' | 'error';
   content: string;
   modelUsed?: string;
+  groundingMode?: AIGroundingMode;
+  sources?: AISourceCitation[];
   suggestedFrames?: AISuggestedFrame[];
   createdAt: string;
 }
