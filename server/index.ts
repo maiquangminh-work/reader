@@ -312,7 +312,7 @@ app.post('/api/ai/analyze', async (req, res) => {
         : 'internal-only';
 
     const result = await analyzeWithAI({
-      provider: typeof body.provider === 'string' ? body.provider : 'gemini-2.5-flash',
+      provider: typeof body.provider === 'string' ? body.provider : 'gemini-3.8-flash',
       groundingMode,
       action: body.action,
       question: typeof body.question === 'string' ? body.question : undefined,

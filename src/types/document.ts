@@ -118,11 +118,15 @@ export interface FolderTreeNode {
 }
 
 export type AIProviderId =
-  | 'gemini-2.5-flash'
-  | 'gemini-2.5-pro'
-  | 'openrouter-deepseek'
-  | 'openrouter-llama'
-  | 'openai-gpt4o-mini'
+  | 'gemini-3.8-flash'
+  | 'gemini-4-hydrogen'
+  | 'gemini-3.5-flash-lite'
+  | 'groq-qwen3.8'
+  | 'groq-gpt-oss-120b'
+  | 'cerebras-gpt-oss-120b'
+  | 'openrouter-free'
+  | 'openrouter-nemotron-ultra'
+  | 'mistral-large'
   | 'ollama-local';
 
 export interface AIProviderStatus {

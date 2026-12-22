@@ -2,11 +2,15 @@ import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 
 export type AIProviderId =
-  | 'gemini-2.5-flash'
-  | 'gemini-2.5-pro'
-  | 'openrouter-deepseek'
-  | 'openrouter-llama'
-  | 'openai-gpt4o-mini'
+  | 'gemini-3.8-flash'
+  | 'gemini-4-hydrogen'
+  | 'gemini-3.5-flash-lite'
+  | 'groq-qwen3.8'
+  | 'groq-gpt-oss-120b'
+  | 'cerebras-gpt-oss-120b'
+  | 'openrouter-free'
+  | 'openrouter-nemotron-ultra'
+  | 'mistral-large'
   | 'ollama-local';
 
 export type AIGroundingMode = 'internal-only' | 'with-web-sources';
@@ -75,62 +79,116 @@ interface ProviderDefinition {
   description: string;
   envVarName: string;
   supportsWebSearch: boolean;
+  maxChars: number;
+  endpoint?: string;
 }
 
 const PROVIDER_DEFS: ProviderDefinition[] = [
   {
-    id: 'gemini-2.5-flash',
-    label: 'Gemini 2.5 Flash',
-    modelName: 'gemini-2.5-flash',
-    tierLabel: 'Khuyên dùng · Nhanh',
-    description: 'Đọc sâu tài liệu tiếng Việt dài, hỗ trợ Google Search nguồn uy tín.',
+    id: 'gemini-3.8-flash',
+    label: 'Gemini 3.8 Flash',
+    modelName: 'gemini-3.8-flash',
+    tierLabel: 'Google AI Studio · Miễn phí',
+    description: 'Đời mới nhất cân bằng tốc độ, ngữ cảnh dài & Google Search nguồn uy tín.',
     envVarName: 'GEMINI_API_KEY',
     supportsWebSearch: true,
+    maxChars: 120_000,
   },
   {
-    id: 'gemini-2.5-pro',
-    label: 'Gemini 2.5 Pro',
-    modelName: 'gemini-2.5-pro',
-    tierLabel: 'Phân tích sâu',
-    description: 'Suy luận phức tạp, đối chiếu tài liệu dài và Google Search.',
+    id: 'gemini-4-hydrogen',
+    label: 'Gemini 4 Hydrogen',
+    modelName: 'gemini-4-hydrogen',
+    tierLabel: 'Google AI Studio · Gemini 4 Free',
+    description: 'Thế hệ Gemini 4 đầu tiên có bản miễn phí, hỗ trợ Google Search.',
     envVarName: 'GEMINI_API_KEY',
     supportsWebSearch: true,
+    maxChars: 120_000,
   },
   {
-    id: 'openrouter-deepseek',
-    label: 'DeepSeek R1',
-    modelName: 'deepseek/deepseek-r1:free',
-    tierLabel: 'OpenRouter · Miễn phí',
-    description: 'Suy luận logic kỹ càng, hợp với phân tích chuẩn mực và bài giải.',
+    id: 'gemini-3.5-flash-lite',
+    label: 'Gemini 3.5 Flash-Lite',
+    modelName: 'gemini-3.5-flash-lite',
+    tierLabel: 'Google AI Studio · Siêu nhẹ Free',
+    description: 'Rất nhanh, phù hợp tóm tắt và tra cứu nhanh hạn mức cao.',
+    envVarName: 'GEMINI_API_KEY',
+    supportsWebSearch: true,
+    maxChars: 120_000,
+  },
+  {
+    id: 'groq-qwen3.8',
+    label: 'Qwen 3.8 27B (Groq)',
+    modelName: 'qwen/qwen3.8-27b',
+    tierLabel: 'Groq · Siêu tốc Free',
+    description: 'Phản hồi tức thì trên phần cứng LPU, rất mượt với tiếng Việt.',
+    envVarName: 'GROQ_API_KEY',
+    supportsWebSearch: false,
+    maxChars: 45_000,
+    endpoint: 'https://api.groq.com/openai/v1/chat/completions',
+  },
+  {
+    id: 'groq-gpt-oss-120b',
+    label: 'GPT-OSS 120B (Groq)',
+    modelName: 'openai/gpt-oss-120b',
+    tierLabel: 'Groq · Flagship Free',
+    description: 'Mô hình 120B tốc độ cao trên Groq free tier.',
+    envVarName: 'GROQ_API_KEY',
+    supportsWebSearch: false,
+    maxChars: 45_000,
+    endpoint: 'https://api.groq.com/openai/v1/chat/completions',
+  },
+  {
+    id: 'cerebras-gpt-oss-120b',
+    label: 'GPT-OSS 120B (Cerebras)',
+    modelName: 'gpt-oss-120b',
+    tierLabel: 'Cerebras · ~1M token/ngày',
+    description: 'Throughput cực lớn trên Cerebras free tier.',
+    envVarName: 'CEREBRAS_API_KEY',
+    supportsWebSearch: false,
+    maxChars: 45_000,
+    endpoint: 'https://api.cerebras.ai/v1/chat/completions',
+  },
+  {
+    id: 'openrouter-free',
+    label: 'OpenRouter Auto Free',
+    modelName: 'openrouter/free',
+    tierLabel: 'OpenRouter · Tự xoay Free',
+    description: 'Tự chọn model miễn phí mạnh nhất đang hoạt động trên OpenRouter.',
     envVarName: 'OPENROUTER_API_KEY',
     supportsWebSearch: false,
+    maxChars: 60_000,
+    endpoint: 'https://openrouter.ai/api/v1/chat/completions',
   },
   {
-    id: 'openrouter-llama',
-    label: 'Llama 3.3 70B',
-    modelName: 'meta-llama/llama-3.3-70b-instruct:free',
-    tierLabel: 'OpenRouter · Miễn phí',
-    description: 'Tóm tắt nhanh, diễn đạt tiếng Việt tự nhiên.',
+    id: 'openrouter-nemotron-ultra',
+    label: 'Nemotron 3 Ultra 550B',
+    modelName: 'nvidia/nemotron-3-ultra-550b-a55b:free',
+    tierLabel: 'OpenRouter · 1M ctx Free',
+    description: 'NVIDIA 550B miễn phí với cửa sổ ngữ cảnh 1M token cho tài liệu dài.',
     envVarName: 'OPENROUTER_API_KEY',
     supportsWebSearch: false,
+    maxChars: 100_000,
+    endpoint: 'https://openrouter.ai/api/v1/chat/completions',
   },
   {
-    id: 'openai-gpt4o-mini',
-    label: 'GPT-4o mini',
-    modelName: 'gpt-4o-mini',
-    tierLabel: 'OpenAI',
-    description: 'Trả lời gọn, rõ ràng và ổn định.',
-    envVarName: 'OPENAI_API_KEY',
+    id: 'mistral-large',
+    label: 'Mistral Large Latest',
+    modelName: 'mistral-large-latest',
+    tierLabel: 'Mistral Studio · Free mode',
+    description: 'Mô hình flagship của Mistral Studio ở chế độ miễn phí.',
+    envVarName: 'MISTRAL_API_KEY',
     supportsWebSearch: false,
+    maxChars: 60_000,
+    endpoint: 'https://api.mistral.ai/v1/chat/completions',
   },
   {
     id: 'ollama-local',
     label: 'Ollama Local',
-    modelName: 'qwen2.5:7b',
+    modelName: 'qwen3:8b',
     tierLabel: 'Offline · Không cần key',
-    description: 'Chạy cục bộ trên máy tính cá nhân.',
+    description: 'Chạy cục bộ hoàn toàn trên máy tính cá nhân.',
     envVarName: 'OLLAMA_URL',
     supportsWebSearch: false,
+    maxChars: 45_000,
   },
 ];
 
@@ -179,36 +237,38 @@ export function reloadLocalEnv(): void {
 }
 
 export function normalizeProviderId(raw?: string): AIProviderId {
-  if (!raw || raw === 'gemini-free') return 'gemini-2.5-flash';
+  if (!raw) return 'gemini-3.8-flash';
   const match = PROVIDER_DEFS.find((p) => p.id === raw);
-  return match ? match.id : 'gemini-2.5-flash';
+  return match ? match.id : 'gemini-3.8-flash';
 }
 
 function getKeyForProvider(provider: AIProviderId): string | undefined {
-  if (provider === 'gemini-2.5-flash' || provider === 'gemini-2.5-pro') {
-    const key = (process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY || '').trim();
-    return key || undefined;
-  }
-  if (provider === 'openrouter-deepseek' || provider === 'openrouter-llama') {
-    const key = (process.env.OPENROUTER_API_KEY || '').trim();
-    return key || undefined;
-  }
-  if (provider === 'openai-gpt4o-mini') {
-    const key = (process.env.OPENAI_API_KEY || '').trim();
-    return key || undefined;
-  }
   if (provider === 'ollama-local') {
     return 'local';
   }
-  return undefined;
+  const meta = PROVIDER_DEFS.find((p) => p.id === provider);
+  if (!meta) return undefined;
+
+  if (meta.envVarName === 'GEMINI_API_KEY') {
+    const key = (process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY || '').trim();
+    return key || undefined;
+  }
+
+  const key = (process.env[meta.envVarName] || '').trim();
+  return key || undefined;
 }
 
 export function listAIProviders(): AIProviderInfo[] {
   reloadLocalEnv();
-  const ollamaModel = (process.env.OLLAMA_MODEL || '').trim() || 'qwen2.5:7b';
+  const ollamaModel = (process.env.OLLAMA_MODEL || '').trim() || 'qwen3:8b';
   return PROVIDER_DEFS.map((p) => ({
-    ...p,
+    id: p.id,
+    label: p.label,
     modelName: p.id === 'ollama-local' ? ollamaModel : p.modelName,
+    tierLabel: p.tierLabel,
+    description: p.description,
+    envVarName: p.envVarName,
+    supportsWebSearch: p.supportsWebSearch,
     configured: Boolean(getKeyForProvider(p.id)),
   }));
 }
@@ -220,11 +280,6 @@ export function isAnyAIConfigured(): boolean {
   );
 }
 
-export function isGeminiConfigured(): boolean {
-  reloadLocalEnv();
-  return Boolean(getKeyForProvider('gemini-2.5-flash'));
-}
-
 function requireKeyOrThrow(provider: AIProviderId): string {
   const key = getKeyForProvider(provider);
   if (key) return key;
@@ -232,7 +287,7 @@ function requireKeyOrThrow(provider: AIProviderId): string {
   const meta = PROVIDER_DEFS.find((p) => p.id === provider);
   const envName = meta?.envVarName ?? 'GEMINI_API_KEY';
   throw new Error(
-    `Chưa điền ${envName} trong file .env (thư mục reader/.env). Hãy mở file .env, dán key và lưu lại rồi thử lại ngay — không cần khởi động lại máy chủ.`
+    `Chưa điền ${envName} trong file .env (thư mục reader/.env). Hãy mở file .env, dán key miễn phí và lưu lại rồi bấm làm mới — không cần khởi động lại.`
   );
 }
 
@@ -476,12 +531,12 @@ async function callGemini(
   if (!res.ok) {
     if (res.status === 400 || res.status === 401 || res.status === 403) {
       throw new Error(
-        `Gemini API từ chối yêu cầu (${data.error?.message ?? res.status}). Kiểm tra lại GEMINI_API_KEY trong file .env.`
+        `Gemini API (${model}) từ chối yêu cầu (${data.error?.message ?? res.status}). Kiểm tra lại GEMINI_API_KEY trong file .env.`
       );
     }
     if (res.status === 429) {
       throw new Error(
-        'Gemini đang tạm chạm giới hạn lượt gọi (rate limit). Vui lòng đợi ít giây rồi thử lại.'
+        'Gemini đang tạm chạm giới hạn lượt gọi (rate limit). Hãy thử đợi ít giây hoặc chuyển sang model miễn phí khác.'
       );
     }
     throw new Error(
@@ -507,31 +562,40 @@ async function callGemini(
   return { text, modelUsed: model, sources, searchQueries };
 }
 
-async function callOpenRouter(
-  apiKey: string,
-  model: string,
-  system: string,
-  userPrompt: string
-): Promise<{ text: string; modelUsed: string; sources: AISourceCitation[]; searchQueries: string[] }> {
-  const res = await fetch('https://openrouter.ai/api/v1/chat/completions', {
+async function callOpenAICompatible(opts: {
+  endpoint: string;
+  apiKey: string;
+  model: string;
+  envVarName: string;
+  providerLabel: string;
+  extraHeaders?: Record<string, string>;
+  system: string;
+  userPrompt: string;
+}): Promise<{
+  text: string;
+  modelUsed: string;
+  sources: AISourceCitation[];
+  searchQueries: string[];
+}> {
+  const res = await fetch(opts.endpoint, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
-      Authorization: `Bearer ${apiKey}`,
-      'HTTP-Referer': 'http://localhost:5173',
-      'X-Title': 'DocLens Reader',
+      Authorization: `Bearer ${opts.apiKey}`,
+      ...(opts.extraHeaders ?? {}),
     },
     body: JSON.stringify({
-      model,
+      model: opts.model,
       messages: [
-        { role: 'system', content: system },
-        { role: 'user', content: userPrompt },
+        { role: 'system', content: opts.system },
+        { role: 'user', content: opts.userPrompt },
       ],
       temperature: 0.2,
     }),
   });
 
   const data = (await res.json().catch(() => ({}))) as {
+    model?: string;
     choices?: Array<{ message?: { content?: string } }>;
     error?: { message?: string };
   };
@@ -539,84 +603,43 @@ async function callOpenRouter(
   if (!res.ok) {
     if (res.status === 401 || res.status === 403) {
       throw new Error(
-        `OpenRouter API key không hợp lệ (${data.error?.message ?? res.status}). Kiểm tra lại OPENROUTER_API_KEY trong file .env.`
+        `${opts.providerLabel} từ chối API key (${data.error?.message ?? res.status}). Kiểm tra lại ${opts.envVarName} trong file .env.`
       );
     }
     if (res.status === 429) {
       throw new Error(
-        'Model trên OpenRouter đang tạm chạm giới hạn. Hãy thử lại sau hoặc chuyển sang Gemini.'
+        `${opts.providerLabel} đang tạm chạm giới hạn lượt gọi miễn phí. Hãy thử lại sau hoặc chuyển sang provider free khác.`
       );
     }
     throw new Error(
-      `Lỗi OpenRouter (${res.status}): ${data.error?.message ?? 'Không rõ nguyên nhân'}`
+      `Lỗi ${opts.providerLabel} (${res.status}): ${data.error?.message ?? 'Không rõ nguyên nhân'}`
     );
   }
 
   const text = stripThinkingTags(data.choices?.[0]?.message?.content ?? '');
   if (!text) {
-    throw new Error('OpenRouter không trả về nội dung.');
+    throw new Error(`${opts.providerLabel} không trả về nội dung.`);
   }
 
-  return { text, modelUsed: model, sources: [], searchQueries: [] };
-}
-
-async function callOpenAI(
-  apiKey: string,
-  model: string,
-  system: string,
-  userPrompt: string
-): Promise<{ text: string; modelUsed: string; sources: AISourceCitation[]; searchQueries: string[] }> {
-  const res = await fetch('https://api.openai.com/v1/chat/completions', {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${apiKey}`,
-    },
-    body: JSON.stringify({
-      model,
-      messages: [
-        { role: 'system', content: system },
-        { role: 'user', content: userPrompt },
-      ],
-      temperature: 0.2,
-    }),
-  });
-
-  const data = (await res.json().catch(() => ({}))) as {
-    choices?: Array<{ message?: { content?: string } }>;
-    error?: { message?: string };
+  return {
+    text,
+    modelUsed: data.model || opts.model,
+    sources: [],
+    searchQueries: [],
   };
-
-  if (!res.ok) {
-    if (res.status === 401 || res.status === 403) {
-      throw new Error(
-        `OpenAI API key không hợp lệ (${data.error?.message ?? res.status}). Kiểm tra lại OPENAI_API_KEY trong file .env.`
-      );
-    }
-    if (res.status === 429) {
-      throw new Error(
-        'OpenAI đang tạm chạm giới hạn lượt gọi (rate limit). Vui lòng thử lại sau.'
-      );
-    }
-    throw new Error(
-      `Lỗi OpenAI (${res.status}): ${data.error?.message ?? 'Không rõ nguyên nhân'}`
-    );
-  }
-
-  const text = (data.choices?.[0]?.message?.content ?? '').trim();
-  if (!text) {
-    throw new Error('OpenAI không trả về nội dung.');
-  }
-
-  return { text, modelUsed: model, sources: [], searchQueries: [] };
 }
 
 async function callOllamaLocal(
   system: string,
   userPrompt: string
-): Promise<{ text: string; modelUsed: string; sources: AISourceCitation[]; searchQueries: string[] }> {
+): Promise<{
+  text: string;
+  modelUsed: string;
+  sources: AISourceCitation[];
+  searchQueries: string[];
+}> {
   const baseUrl = (process.env.OLLAMA_URL?.trim() || 'http://localhost:11434').replace(/\/+$/, '');
-  const model = process.env.OLLAMA_MODEL?.trim() || 'qwen2.5:7b';
+  const model = process.env.OLLAMA_MODEL?.trim() || 'qwen3:8b';
 
   let res: Response;
   try {
@@ -672,15 +695,10 @@ export async function analyzeWithAI(
         ? 'with-web-sources'
         : 'internal-only';
 
-  const maxChars =
-    providerId === 'gemini-2.5-flash' || providerId === 'gemini-2.5-pro'
-      ? 120_000
-      : 45_000;
-
   const { context, validBlockIds, truncated } = buildDocumentContext(
     req.document.fileName,
     req.document.blocks,
-    maxChars
+    meta.maxChars
   );
 
   const { system, userPrompt } = buildPrompts(
@@ -701,36 +719,41 @@ export async function analyzeWithAI(
     searchQueries: string[];
   };
 
-  switch (providerId) {
-    case 'gemini-2.5-flash': {
-      const apiKey = requireKeyOrThrow(providerId);
-      rawResult = await callGemini('gemini-2.5-flash', apiKey, system, userPrompt, useGoogleSearch);
-      break;
-    }
-    case 'gemini-2.5-pro': {
-      const apiKey = requireKeyOrThrow(providerId);
-      rawResult = await callGemini('gemini-2.5-pro', apiKey, system, userPrompt, useGoogleSearch);
-      break;
-    }
-    case 'openrouter-deepseek': {
-      const apiKey = requireKeyOrThrow(providerId);
-      rawResult = await callOpenRouter(apiKey, 'deepseek/deepseek-r1:free', system, userPrompt);
-      break;
-    }
-    case 'openrouter-llama': {
-      const apiKey = requireKeyOrThrow(providerId);
-      rawResult = await callOpenRouter(apiKey, 'meta-llama/llama-3.3-70b-instruct:free', system, userPrompt);
-      break;
-    }
-    case 'openai-gpt4o-mini': {
-      const apiKey = requireKeyOrThrow(providerId);
-      rawResult = await callOpenAI(apiKey, 'gpt-4o-mini', system, userPrompt);
-      break;
-    }
-    case 'ollama-local': {
-      rawResult = await callOllamaLocal(system, userPrompt);
-      break;
-    }
+  if (
+    providerId === 'gemini-3.8-flash' ||
+    providerId === 'gemini-4-hydrogen' ||
+    providerId === 'gemini-3.5-flash-lite'
+  ) {
+    const apiKey = requireKeyOrThrow(providerId);
+    rawResult = await callGemini(
+      meta.modelName,
+      apiKey,
+      system,
+      userPrompt,
+      useGoogleSearch
+    );
+  } else if (providerId === 'ollama-local') {
+    rawResult = await callOllamaLocal(system, userPrompt);
+  } else {
+    const apiKey = requireKeyOrThrow(providerId);
+    const isOpenRouter =
+      providerId === 'openrouter-free' ||
+      providerId === 'openrouter-nemotron-ultra';
+    rawResult = await callOpenAICompatible({
+      endpoint: meta.endpoint!,
+      apiKey,
+      model: meta.modelName,
+      envVarName: meta.envVarName,
+      providerLabel: meta.label,
+      extraHeaders: isOpenRouter
+        ? {
+            'HTTP-Referer': 'http://localhost:5173',
+            'X-Title': 'DocLens Reader',
+          }
+        : undefined,
+      system,
+      userPrompt,
+    });
   }
 
   if (req.action === 'auto-frame') {

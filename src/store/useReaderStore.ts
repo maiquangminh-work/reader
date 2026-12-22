@@ -119,7 +119,7 @@ export const useReaderStore = create<ReaderState>()(
       isSavedDrawerOpen: false,
       isAiDrawerOpen: true,
 
-      aiProvider: 'gemini-2.5-flash',
+      aiProvider: 'gemini-3.8-flash',
       aiGroundingMode: 'internal-only',
       aiPendingSelection: null,
 
@@ -362,15 +362,19 @@ export const useReaderStore = create<ReaderState>()(
       onRehydrateStorage: () => (state) => {
         if (!state) return;
         const allowed: AIProviderId[] = [
-          'gemini-2.5-flash',
-          'gemini-2.5-pro',
-          'openrouter-deepseek',
-          'openrouter-llama',
-          'openai-gpt4o-mini',
+          'gemini-3.8-flash',
+          'gemini-4-hydrogen',
+          'gemini-3.5-flash-lite',
+          'groq-qwen3.8',
+          'groq-gpt-oss-120b',
+          'cerebras-gpt-oss-120b',
+          'openrouter-free',
+          'openrouter-nemotron-ultra',
+          'mistral-large',
           'ollama-local',
         ];
         if (!allowed.includes(state.aiProvider)) {
-          state.setAiProvider('gemini-2.5-flash');
+          state.setAiProvider('gemini-3.8-flash');
         }
       },
     }

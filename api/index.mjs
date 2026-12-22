@@ -1153,58 +1153,110 @@ import { existsSync, readFileSync } from "node:fs";
 import path2 from "node:path";
 var PROVIDER_DEFS = [
   {
-    id: "gemini-2.5-flash",
-    label: "Gemini 2.5 Flash",
-    modelName: "gemini-2.5-flash",
-    tierLabel: "Khuy\xEAn d\xF9ng \xB7 Nhanh",
-    description: "\u0110\u1ECDc s\xE2u t\xE0i li\u1EC7u ti\u1EBFng Vi\u1EC7t d\xE0i, h\u1ED7 tr\u1EE3 Google Search ngu\u1ED3n uy t\xEDn.",
+    id: "gemini-3.8-flash",
+    label: "Gemini 3.8 Flash",
+    modelName: "gemini-3.8-flash",
+    tierLabel: "Google AI Studio \xB7 Mi\u1EC5n ph\xED",
+    description: "\u0110\u1EDDi m\u1EDBi nh\u1EA5t c\xE2n b\u1EB1ng t\u1ED1c \u0111\u1ED9, ng\u1EEF c\u1EA3nh d\xE0i & Google Search ngu\u1ED3n uy t\xEDn.",
     envVarName: "GEMINI_API_KEY",
-    supportsWebSearch: true
+    supportsWebSearch: true,
+    maxChars: 12e4
   },
   {
-    id: "gemini-2.5-pro",
-    label: "Gemini 2.5 Pro",
-    modelName: "gemini-2.5-pro",
-    tierLabel: "Ph\xE2n t\xEDch s\xE2u",
-    description: "Suy lu\u1EADn ph\u1EE9c t\u1EA1p, \u0111\u1ED1i chi\u1EBFu t\xE0i li\u1EC7u d\xE0i v\xE0 Google Search.",
+    id: "gemini-4-hydrogen",
+    label: "Gemini 4 Hydrogen",
+    modelName: "gemini-4-hydrogen",
+    tierLabel: "Google AI Studio \xB7 Gemini 4 Free",
+    description: "Th\u1EBF h\u1EC7 Gemini 4 \u0111\u1EA7u ti\xEAn c\xF3 b\u1EA3n mi\u1EC5n ph\xED, h\u1ED7 tr\u1EE3 Google Search.",
     envVarName: "GEMINI_API_KEY",
-    supportsWebSearch: true
+    supportsWebSearch: true,
+    maxChars: 12e4
   },
   {
-    id: "openrouter-deepseek",
-    label: "DeepSeek R1",
-    modelName: "deepseek/deepseek-r1:free",
-    tierLabel: "OpenRouter \xB7 Mi\u1EC5n ph\xED",
-    description: "Suy lu\u1EADn logic k\u1EF9 c\xE0ng, h\u1EE3p v\u1EDBi ph\xE2n t\xEDch chu\u1EA9n m\u1EF1c v\xE0 b\xE0i gi\u1EA3i.",
+    id: "gemini-3.5-flash-lite",
+    label: "Gemini 3.5 Flash-Lite",
+    modelName: "gemini-3.5-flash-lite",
+    tierLabel: "Google AI Studio \xB7 Si\xEAu nh\u1EB9 Free",
+    description: "R\u1EA5t nhanh, ph\xF9 h\u1EE3p t\xF3m t\u1EAFt v\xE0 tra c\u1EE9u nhanh h\u1EA1n m\u1EE9c cao.",
+    envVarName: "GEMINI_API_KEY",
+    supportsWebSearch: true,
+    maxChars: 12e4
+  },
+  {
+    id: "groq-qwen3.8",
+    label: "Qwen 3.8 27B (Groq)",
+    modelName: "qwen/qwen3.8-27b",
+    tierLabel: "Groq \xB7 Si\xEAu t\u1ED1c Free",
+    description: "Ph\u1EA3n h\u1ED3i t\u1EE9c th\xEC tr\xEAn ph\u1EA7n c\u1EE9ng LPU, r\u1EA5t m\u01B0\u1EE3t v\u1EDBi ti\u1EBFng Vi\u1EC7t.",
+    envVarName: "GROQ_API_KEY",
+    supportsWebSearch: false,
+    maxChars: 45e3,
+    endpoint: "https://api.groq.com/openai/v1/chat/completions"
+  },
+  {
+    id: "groq-gpt-oss-120b",
+    label: "GPT-OSS 120B (Groq)",
+    modelName: "openai/gpt-oss-120b",
+    tierLabel: "Groq \xB7 Flagship Free",
+    description: "M\xF4 h\xECnh 120B t\u1ED1c \u0111\u1ED9 cao tr\xEAn Groq free tier.",
+    envVarName: "GROQ_API_KEY",
+    supportsWebSearch: false,
+    maxChars: 45e3,
+    endpoint: "https://api.groq.com/openai/v1/chat/completions"
+  },
+  {
+    id: "cerebras-gpt-oss-120b",
+    label: "GPT-OSS 120B (Cerebras)",
+    modelName: "gpt-oss-120b",
+    tierLabel: "Cerebras \xB7 ~1M token/ng\xE0y",
+    description: "Throughput c\u1EF1c l\u1EDBn tr\xEAn Cerebras free tier.",
+    envVarName: "CEREBRAS_API_KEY",
+    supportsWebSearch: false,
+    maxChars: 45e3,
+    endpoint: "https://api.cerebras.ai/v1/chat/completions"
+  },
+  {
+    id: "openrouter-free",
+    label: "OpenRouter Auto Free",
+    modelName: "openrouter/free",
+    tierLabel: "OpenRouter \xB7 T\u1EF1 xoay Free",
+    description: "T\u1EF1 ch\u1ECDn model mi\u1EC5n ph\xED m\u1EA1nh nh\u1EA5t \u0111ang ho\u1EA1t \u0111\u1ED9ng tr\xEAn OpenRouter.",
     envVarName: "OPENROUTER_API_KEY",
-    supportsWebSearch: false
+    supportsWebSearch: false,
+    maxChars: 6e4,
+    endpoint: "https://openrouter.ai/api/v1/chat/completions"
   },
   {
-    id: "openrouter-llama",
-    label: "Llama 3.3 70B",
-    modelName: "meta-llama/llama-3.3-70b-instruct:free",
-    tierLabel: "OpenRouter \xB7 Mi\u1EC5n ph\xED",
-    description: "T\xF3m t\u1EAFt nhanh, di\u1EC5n \u0111\u1EA1t ti\u1EBFng Vi\u1EC7t t\u1EF1 nhi\xEAn.",
+    id: "openrouter-nemotron-ultra",
+    label: "Nemotron 3 Ultra 550B",
+    modelName: "nvidia/nemotron-3-ultra-550b-a55b:free",
+    tierLabel: "OpenRouter \xB7 1M ctx Free",
+    description: "NVIDIA 550B mi\u1EC5n ph\xED v\u1EDBi c\u1EEDa s\u1ED5 ng\u1EEF c\u1EA3nh 1M token cho t\xE0i li\u1EC7u d\xE0i.",
     envVarName: "OPENROUTER_API_KEY",
-    supportsWebSearch: false
+    supportsWebSearch: false,
+    maxChars: 1e5,
+    endpoint: "https://openrouter.ai/api/v1/chat/completions"
   },
   {
-    id: "openai-gpt4o-mini",
-    label: "GPT-4o mini",
-    modelName: "gpt-4o-mini",
-    tierLabel: "OpenAI",
-    description: "Tr\u1EA3 l\u1EDDi g\u1ECDn, r\xF5 r\xE0ng v\xE0 \u1ED5n \u0111\u1ECBnh.",
-    envVarName: "OPENAI_API_KEY",
-    supportsWebSearch: false
+    id: "mistral-large",
+    label: "Mistral Large Latest",
+    modelName: "mistral-large-latest",
+    tierLabel: "Mistral Studio \xB7 Free mode",
+    description: "M\xF4 h\xECnh flagship c\u1EE7a Mistral Studio \u1EDF ch\u1EBF \u0111\u1ED9 mi\u1EC5n ph\xED.",
+    envVarName: "MISTRAL_API_KEY",
+    supportsWebSearch: false,
+    maxChars: 6e4,
+    endpoint: "https://api.mistral.ai/v1/chat/completions"
   },
   {
     id: "ollama-local",
     label: "Ollama Local",
-    modelName: "qwen2.5:7b",
+    modelName: "qwen3:8b",
     tierLabel: "Offline \xB7 Kh\xF4ng c\u1EA7n key",
-    description: "Ch\u1EA1y c\u1EE5c b\u1ED9 tr\xEAn m\xE1y t\xEDnh c\xE1 nh\xE2n.",
+    description: "Ch\u1EA1y c\u1EE5c b\u1ED9 ho\xE0n to\xE0n tr\xEAn m\xE1y t\xEDnh c\xE1 nh\xE2n.",
     envVarName: "OLLAMA_URL",
-    supportsWebSearch: false
+    supportsWebSearch: false,
+    maxChars: 45e3
   }
 ];
 var localEnvSnapshot = /* @__PURE__ */ new Map();
@@ -1242,34 +1294,34 @@ function reloadLocalEnv() {
   }
 }
 function normalizeProviderId(raw) {
-  if (!raw || raw === "gemini-free") return "gemini-2.5-flash";
+  if (!raw) return "gemini-3.8-flash";
   const match = PROVIDER_DEFS.find((p) => p.id === raw);
-  return match ? match.id : "gemini-2.5-flash";
+  return match ? match.id : "gemini-3.8-flash";
 }
 function getKeyForProvider(provider) {
-  if (provider === "gemini-2.5-flash" || provider === "gemini-2.5-pro") {
-    const key = (process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY || "").trim();
-    return key || void 0;
-  }
-  if (provider === "openrouter-deepseek" || provider === "openrouter-llama") {
-    const key = (process.env.OPENROUTER_API_KEY || "").trim();
-    return key || void 0;
-  }
-  if (provider === "openai-gpt4o-mini") {
-    const key = (process.env.OPENAI_API_KEY || "").trim();
-    return key || void 0;
-  }
   if (provider === "ollama-local") {
     return "local";
   }
-  return void 0;
+  const meta = PROVIDER_DEFS.find((p) => p.id === provider);
+  if (!meta) return void 0;
+  if (meta.envVarName === "GEMINI_API_KEY") {
+    const key2 = (process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY || "").trim();
+    return key2 || void 0;
+  }
+  const key = (process.env[meta.envVarName] || "").trim();
+  return key || void 0;
 }
 function listAIProviders() {
   reloadLocalEnv();
-  const ollamaModel = (process.env.OLLAMA_MODEL || "").trim() || "qwen2.5:7b";
+  const ollamaModel = (process.env.OLLAMA_MODEL || "").trim() || "qwen3:8b";
   return PROVIDER_DEFS.map((p) => ({
-    ...p,
+    id: p.id,
+    label: p.label,
     modelName: p.id === "ollama-local" ? ollamaModel : p.modelName,
+    tierLabel: p.tierLabel,
+    description: p.description,
+    envVarName: p.envVarName,
+    supportsWebSearch: p.supportsWebSearch,
     configured: Boolean(getKeyForProvider(p.id))
   }));
 }
@@ -1279,7 +1331,7 @@ function requireKeyOrThrow(provider) {
   const meta = PROVIDER_DEFS.find((p) => p.id === provider);
   const envName = meta?.envVarName ?? "GEMINI_API_KEY";
   throw new Error(
-    `Ch\u01B0a \u0111i\u1EC1n ${envName} trong file .env (th\u01B0 m\u1EE5c reader/.env). H\xE3y m\u1EDF file .env, d\xE1n key v\xE0 l\u01B0u l\u1EA1i r\u1ED3i th\u1EED l\u1EA1i ngay \u2014 kh\xF4ng c\u1EA7n kh\u1EDFi \u0111\u1ED9ng l\u1EA1i m\xE1y ch\u1EE7.`
+    `Ch\u01B0a \u0111i\u1EC1n ${envName} trong file .env (th\u01B0 m\u1EE5c reader/.env). H\xE3y m\u1EDF file .env, d\xE1n key mi\u1EC5n ph\xED v\xE0 l\u01B0u l\u1EA1i r\u1ED3i b\u1EA5m l\xE0m m\u1EDBi \u2014 kh\xF4ng c\u1EA7n kh\u1EDFi \u0111\u1ED9ng l\u1EA1i.`
   );
 }
 function stripThinkingTags(raw) {
@@ -1444,12 +1496,12 @@ async function callGemini(model, apiKey, system, userPrompt, useGoogleSearch) {
   if (!res.ok) {
     if (res.status === 400 || res.status === 401 || res.status === 403) {
       throw new Error(
-        `Gemini API t\u1EEB ch\u1ED1i y\xEAu c\u1EA7u (${data.error?.message ?? res.status}). Ki\u1EC3m tra l\u1EA1i GEMINI_API_KEY trong file .env.`
+        `Gemini API (${model}) t\u1EEB ch\u1ED1i y\xEAu c\u1EA7u (${data.error?.message ?? res.status}). Ki\u1EC3m tra l\u1EA1i GEMINI_API_KEY trong file .env.`
       );
     }
     if (res.status === 429) {
       throw new Error(
-        "Gemini \u0111ang t\u1EA1m ch\u1EA1m gi\u1EDBi h\u1EA1n l\u01B0\u1EE3t g\u1ECDi (rate limit). Vui l\xF2ng \u0111\u1EE3i \xEDt gi\xE2y r\u1ED3i th\u1EED l\u1EA1i."
+        "Gemini \u0111ang t\u1EA1m ch\u1EA1m gi\u1EDBi h\u1EA1n l\u01B0\u1EE3t g\u1ECDi (rate limit). H\xE3y th\u1EED \u0111\u1EE3i \xEDt gi\xE2y ho\u1EB7c chuy\u1EC3n sang model mi\u1EC5n ph\xED kh\xE1c."
       );
     }
     throw new Error(
@@ -1464,20 +1516,19 @@ async function callGemini(model, apiKey, system, userPrompt, useGoogleSearch) {
   const { sources, searchQueries } = useGoogleSearch ? extractGroundingSources(candidate?.groundingMetadata) : { sources: [], searchQueries: [] };
   return { text, modelUsed: model, sources, searchQueries };
 }
-async function callOpenRouter(apiKey, model, system, userPrompt) {
-  const res = await fetch("https://openrouter.ai/api/v1/chat/completions", {
+async function callOpenAICompatible(opts) {
+  const res = await fetch(opts.endpoint, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
-      Authorization: `Bearer ${apiKey}`,
-      "HTTP-Referer": "http://localhost:5173",
-      "X-Title": "DocLens Reader"
+      Authorization: `Bearer ${opts.apiKey}`,
+      ...opts.extraHeaders ?? {}
     },
     body: JSON.stringify({
-      model,
+      model: opts.model,
       messages: [
-        { role: "system", content: system },
-        { role: "user", content: userPrompt }
+        { role: "system", content: opts.system },
+        { role: "user", content: opts.userPrompt }
       ],
       temperature: 0.2
     })
@@ -1486,65 +1537,32 @@ async function callOpenRouter(apiKey, model, system, userPrompt) {
   if (!res.ok) {
     if (res.status === 401 || res.status === 403) {
       throw new Error(
-        `OpenRouter API key kh\xF4ng h\u1EE3p l\u1EC7 (${data.error?.message ?? res.status}). Ki\u1EC3m tra l\u1EA1i OPENROUTER_API_KEY trong file .env.`
+        `${opts.providerLabel} t\u1EEB ch\u1ED1i API key (${data.error?.message ?? res.status}). Ki\u1EC3m tra l\u1EA1i ${opts.envVarName} trong file .env.`
       );
     }
     if (res.status === 429) {
       throw new Error(
-        "Model tr\xEAn OpenRouter \u0111ang t\u1EA1m ch\u1EA1m gi\u1EDBi h\u1EA1n. H\xE3y th\u1EED l\u1EA1i sau ho\u1EB7c chuy\u1EC3n sang Gemini."
+        `${opts.providerLabel} \u0111ang t\u1EA1m ch\u1EA1m gi\u1EDBi h\u1EA1n l\u01B0\u1EE3t g\u1ECDi mi\u1EC5n ph\xED. H\xE3y th\u1EED l\u1EA1i sau ho\u1EB7c chuy\u1EC3n sang provider free kh\xE1c.`
       );
     }
     throw new Error(
-      `L\u1ED7i OpenRouter (${res.status}): ${data.error?.message ?? "Kh\xF4ng r\xF5 nguy\xEAn nh\xE2n"}`
+      `L\u1ED7i ${opts.providerLabel} (${res.status}): ${data.error?.message ?? "Kh\xF4ng r\xF5 nguy\xEAn nh\xE2n"}`
     );
   }
   const text = stripThinkingTags(data.choices?.[0]?.message?.content ?? "");
   if (!text) {
-    throw new Error("OpenRouter kh\xF4ng tr\u1EA3 v\u1EC1 n\u1ED9i dung.");
+    throw new Error(`${opts.providerLabel} kh\xF4ng tr\u1EA3 v\u1EC1 n\u1ED9i dung.`);
   }
-  return { text, modelUsed: model, sources: [], searchQueries: [] };
-}
-async function callOpenAI(apiKey, model, system, userPrompt) {
-  const res = await fetch("https://api.openai.com/v1/chat/completions", {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${apiKey}`
-    },
-    body: JSON.stringify({
-      model,
-      messages: [
-        { role: "system", content: system },
-        { role: "user", content: userPrompt }
-      ],
-      temperature: 0.2
-    })
-  });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) {
-    if (res.status === 401 || res.status === 403) {
-      throw new Error(
-        `OpenAI API key kh\xF4ng h\u1EE3p l\u1EC7 (${data.error?.message ?? res.status}). Ki\u1EC3m tra l\u1EA1i OPENAI_API_KEY trong file .env.`
-      );
-    }
-    if (res.status === 429) {
-      throw new Error(
-        "OpenAI \u0111ang t\u1EA1m ch\u1EA1m gi\u1EDBi h\u1EA1n l\u01B0\u1EE3t g\u1ECDi (rate limit). Vui l\xF2ng th\u1EED l\u1EA1i sau."
-      );
-    }
-    throw new Error(
-      `L\u1ED7i OpenAI (${res.status}): ${data.error?.message ?? "Kh\xF4ng r\xF5 nguy\xEAn nh\xE2n"}`
-    );
-  }
-  const text = (data.choices?.[0]?.message?.content ?? "").trim();
-  if (!text) {
-    throw new Error("OpenAI kh\xF4ng tr\u1EA3 v\u1EC1 n\u1ED9i dung.");
-  }
-  return { text, modelUsed: model, sources: [], searchQueries: [] };
+  return {
+    text,
+    modelUsed: data.model || opts.model,
+    sources: [],
+    searchQueries: []
+  };
 }
 async function callOllamaLocal(system, userPrompt) {
   const baseUrl = (process.env.OLLAMA_URL?.trim() || "http://localhost:11434").replace(/\/+$/, "");
-  const model = process.env.OLLAMA_MODEL?.trim() || "qwen2.5:7b";
+  const model = process.env.OLLAMA_MODEL?.trim() || "qwen3:8b";
   let res;
   try {
     res = await fetch(`${baseUrl}/api/chat`, {
@@ -1581,11 +1599,10 @@ async function analyzeWithAI(req) {
   const providerId = normalizeProviderId(req.provider);
   const meta = PROVIDER_DEFS.find((p) => p.id === providerId) ?? PROVIDER_DEFS[0];
   const groundingMode = req.action === "auto-frame" ? "internal-only" : req.groundingMode === "with-web-sources" ? "with-web-sources" : "internal-only";
-  const maxChars = providerId === "gemini-2.5-flash" || providerId === "gemini-2.5-pro" ? 12e4 : 45e3;
   const { context, validBlockIds, truncated } = buildDocumentContext(
     req.document.fileName,
     req.document.blocks,
-    maxChars
+    meta.maxChars
   );
   const { system, userPrompt } = buildPrompts(
     req,
@@ -1596,36 +1613,33 @@ async function analyzeWithAI(req) {
   );
   const useGoogleSearch = groundingMode === "with-web-sources" && meta.supportsWebSearch;
   let rawResult;
-  switch (providerId) {
-    case "gemini-2.5-flash": {
-      const apiKey = requireKeyOrThrow(providerId);
-      rawResult = await callGemini("gemini-2.5-flash", apiKey, system, userPrompt, useGoogleSearch);
-      break;
-    }
-    case "gemini-2.5-pro": {
-      const apiKey = requireKeyOrThrow(providerId);
-      rawResult = await callGemini("gemini-2.5-pro", apiKey, system, userPrompt, useGoogleSearch);
-      break;
-    }
-    case "openrouter-deepseek": {
-      const apiKey = requireKeyOrThrow(providerId);
-      rawResult = await callOpenRouter(apiKey, "deepseek/deepseek-r1:free", system, userPrompt);
-      break;
-    }
-    case "openrouter-llama": {
-      const apiKey = requireKeyOrThrow(providerId);
-      rawResult = await callOpenRouter(apiKey, "meta-llama/llama-3.3-70b-instruct:free", system, userPrompt);
-      break;
-    }
-    case "openai-gpt4o-mini": {
-      const apiKey = requireKeyOrThrow(providerId);
-      rawResult = await callOpenAI(apiKey, "gpt-4o-mini", system, userPrompt);
-      break;
-    }
-    case "ollama-local": {
-      rawResult = await callOllamaLocal(system, userPrompt);
-      break;
-    }
+  if (providerId === "gemini-3.8-flash" || providerId === "gemini-4-hydrogen" || providerId === "gemini-3.5-flash-lite") {
+    const apiKey = requireKeyOrThrow(providerId);
+    rawResult = await callGemini(
+      meta.modelName,
+      apiKey,
+      system,
+      userPrompt,
+      useGoogleSearch
+    );
+  } else if (providerId === "ollama-local") {
+    rawResult = await callOllamaLocal(system, userPrompt);
+  } else {
+    const apiKey = requireKeyOrThrow(providerId);
+    const isOpenRouter = providerId === "openrouter-free" || providerId === "openrouter-nemotron-ultra";
+    rawResult = await callOpenAICompatible({
+      endpoint: meta.endpoint,
+      apiKey,
+      model: meta.modelName,
+      envVarName: meta.envVarName,
+      providerLabel: meta.label,
+      extraHeaders: isOpenRouter ? {
+        "HTTP-Referer": "http://localhost:5173",
+        "X-Title": "DocLens Reader"
+      } : void 0,
+      system,
+      userPrompt
+    });
   }
   if (req.action === "auto-frame") {
     const parsed = parseAutoFrameResponse(rawResult.text, validBlockIds);
@@ -1887,7 +1901,7 @@ app.post("/api/ai/analyze", async (req, res) => {
     }
     const groundingMode = body.groundingMode === "with-web-sources" ? "with-web-sources" : "internal-only";
     const result = await analyzeWithAI({
-      provider: typeof body.provider === "string" ? body.provider : "gemini-2.5-flash",
+      provider: typeof body.provider === "string" ? body.provider : "gemini-3.8-flash",
       groundingMode,
       action: body.action,
       question: typeof body.question === "string" ? body.question : void 0,
