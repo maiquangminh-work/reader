@@ -1,0 +1,456 @@
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import mammoth from 'mammoth';
+import WordExtractor from 'word-extractor';
+import * as XLSX from 'xlsx';
+import type { DocumentBlock, ParsedDocument } from '../../src/types/document.ts';
+import { analyzeAndEnrichBlocks, detectHeadingLevel } from '../analyzer/insightEngine.ts';
+
+const execFileAsync = promisify(execFile);
+
+type RawBlock = Omit<DocumentBlock, 'autoImportanceScore'>;
+
+function stripHtmlTags(html: string): string {
+  return html
+    .replace(/<br\s*\/?>/gi, '\n')
+    .replace(/<\/p>/gi, '\n')
+    .replace(/<[^>]+>/g, '')
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&amp;/gi, '&')
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;/gi, "'")
+    .trim();
+}
+
+function parseHtmlToBlocks(html: string): RawBlock[] {
+  const blocks: RawBlock[] = [];
+  let idx = 0;
+
+  // Match headings, tables, list items, and paragraphs sequentially
+  const tokenRegex = /<(h[1-6]|table|li|p|pre)\b[^>]*>([\s\S]*?)<\/\1>/gi;
+  let match: RegExpExecArray | null = null;
+
+  while ((match = tokenRegex.exec(html)) !== null) {
+    const tag = match[1].toLowerCase();
+    const inner = match[2];
+
+    if (tag === 'table') {
+      const rows: string[][] = [];
+      const rowRegex = /<tr\b[^>]*>([\s\S]*?)<\/tr>/gi;
+      let rowMatch: RegExpExecArray | null = null;
+      while ((rowMatch = rowRegex.exec(inner)) !== null) {
+        const cells: string[] = [];
+        const cellRegex = /<(td|th)\b[^>]*>([\s\S]*?)<\/\1>/gi;
+        let cellMatch: RegExpExecArray | null = null;
+        while ((cellMatch = cellRegex.exec(rowMatch[1])) !== null) {
+          cells.push(stripHtmlTags(cellMatch[2]).replace(/\s+/g, ' ').trim());
+        }
+        if (cells.some((c) => c.length > 0)) {
+          rows.push(cells);
+        }
+      }
+      if (rows.length > 0) {
+        blocks.push({
+          id: `blk-${++idx}`,
+          kind: 'table',
+          text: rows[0].filter(Boolean).join(' — '),
+          rows,
+        });
+      }
+      continue;
+    }
+
+    const text = stripHtmlTags(inner).replace(/[ \t]+/g, ' ').trim();
+    if (!text) continue;
+
+    if (tag.startsWith('h')) {
+      const level = Math.min(4, Math.max(1, Number.parseInt(tag.slice(1), 10) || 2));
+      blocks.push({
+        id: `blk-${++idx}`,
+        kind: 'heading',
+        level,
+        text,
+      });
+    } else if (tag === 'li') {
+      blocks.push({
+        id: `blk-${++idx}`,
+        kind: 'list-item',
+        text,
+      });
+    } else if (tag === 'pre') {
+      blocks.push({
+        id: `blk-${++idx}`,
+        kind: 'code',
+        text,
+      });
+    } else {
+      const inferredHeading = detectHeadingLevel(text);
+      if (inferredHeading) {
+        blocks.push({
+          id: `blk-${++idx}`,
+          kind: 'heading',
+          level: inferredHeading,
+          text,
+        });
+      } else {
+        blocks.push({
+          id: `blk-${++idx}`,
+          kind: 'paragraph',
+          text,
+        });
+      }
+    }
+  }
+
+  // If HTML didn't match standard block tags, fallback to plain text lines
+  if (blocks.length === 0) {
+    return parsePlainTextToBlocks(stripHtmlTags(html));
+  }
+
+  return blocks;
+}
+
+function parsePlainTextToBlocks(rawText: string): RawBlock[] {
+  const blocks: RawBlock[] = [];
+  let idx = 0;
+
+  const normalized = rawText.replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+  const lines = normalized.split('\n');
+
+  let tableAccumulator: string[][] = [];
+
+  const flushTable = () => {
+    if (tableAccumulator.length >= 2) {
+      const maxCols = Math.max(...tableAccumulator.map((r) => r.length));
+      if (maxCols >= 2) {
+        blocks.push({
+          id: `blk-${++idx}`,
+          kind: 'table',
+          text: tableAccumulator[0].filter(Boolean).join(' — '),
+          rows: tableAccumulator,
+        });
+        tableAccumulator = [];
+        return;
+      }
+    }
+    // If only 1 tab-separated line, emit as paragraph
+    for (const row of tableAccumulator) {
+      const joined = row.filter(Boolean).join('   ');
+      if (joined) {
+        blocks.push({
+          id: `blk-${++idx}`,
+          kind: 'paragraph',
+          text: joined,
+        });
+      }
+    }
+    tableAccumulator = [];
+  };
+
+  for (const rawLine of lines) {
+    const cleanedLine = rawLine.replace(/[\x00-\x08\x0B\x0C\x0E-\x1F]/g, '').trim();
+    if (!cleanedLine) {
+      if (tableAccumulator.length > 0) flushTable();
+      continue;
+    }
+
+    // Tab-separated rows (very common in WordExtractor .doc tables)
+    if (rawLine.includes('\t')) {
+      const cells = rawLine
+        .split('\t')
+        .map((c) => c.replace(/[\x00-\x1F]/g, ' ').trim());
+      if (cells.filter(Boolean).length >= 2) {
+        tableAccumulator.push(cells);
+        continue;
+      }
+    }
+
+    if (tableAccumulator.length > 0) {
+      flushTable();
+    }
+
+    // Markdown headings
+    const mdHeading = cleanedLine.match(/^(#{1,4})\s+(.+)$/);
+    if (mdHeading) {
+      blocks.push({
+        id: `blk-${++idx}`,
+        kind: 'heading',
+        level: mdHeading[1].length,
+        text: mdHeading[2].trim(),
+      });
+      continue;
+    }
+
+    // Bullet points
+    const bulletMatch = cleanedLine.match(/^([-•*+]|\([a-z0-9]+\)|[a-z]\))\s+(.+)$/i);
+    if (bulletMatch) {
+      blocks.push({
+        id: `blk-${++idx}`,
+        kind: 'list-item',
+        text: bulletMatch[2].trim(),
+      });
+      continue;
+    }
+
+    const headingLevel = detectHeadingLevel(cleanedLine);
+    if (headingLevel) {
+      blocks.push({
+        id: `blk-${++idx}`,
+        kind: 'heading',
+        level: headingLevel,
+        text: cleanedLine,
+      });
+    } else {
+      blocks.push({
+        id: `blk-${++idx}`,
+        kind: 'paragraph',
+        text: cleanedLine,
+      });
+    }
+  }
+
+  if (tableAccumulator.length > 0) {
+    flushTable();
+  }
+
+  return blocks;
+}
+
+async function parseDocxBuffer(buffer: Buffer): Promise<RawBlock[]> {
+  const result = await mammoth.convertToHtml({ buffer });
+  if (result.value && result.value.trim()) {
+    return parseHtmlToBlocks(result.value);
+  }
+  const rawResult = await mammoth.extractRawText({ buffer });
+  return parsePlainTextToBlocks(rawResult.value || '');
+}
+
+async function parseLegacyDocFile(filePath: string): Promise<RawBlock[]> {
+  const extractor = new WordExtractor();
+  const extracted = await extractor.extract(filePath);
+  const parts = [
+    extracted.getHeaders({ includeFooters: false }),
+    extracted.getBody(),
+    extracted.getFootnotes(),
+    extracted.getEndnotes(),
+  ]
+    .filter((s) => typeof s === 'string' && s.trim().length > 0)
+    .join('\n\n');
+
+  return parsePlainTextToBlocks(parts);
+}
+
+function parseSpreadsheetBuffer(buffer: Buffer): { blocks: RawBlock[]; sheetNames: string[] } {
+  const workbook = XLSX.read(buffer, { type: 'buffer', cellDates: true });
+  const blocks: RawBlock[] = [];
+  let idx = 0;
+
+  for (const sheetName of workbook.SheetNames) {
+    const sheet = workbook.Sheets[sheetName];
+    if (!sheet) continue;
+
+    const matrix = XLSX.utils.sheet_to_json<(string | number | boolean | Date | null)[]>(sheet, {
+      header: 1,
+      defval: '',
+      blankrows: false,
+    });
+
+    if (matrix.length === 0) continue;
+
+    blocks.push({
+      id: `blk-${++idx}`,
+      kind: 'sheet-header',
+      level: 1,
+      sheetName,
+      text: `Bảng tính: ${sheetName}`,
+    });
+
+    // Separate narrative single-cell rows from multi-column tabular grids
+    let tableRows: string[][] = [];
+
+    const flushSheetTable = () => {
+      if (tableRows.length === 0) return;
+      // Trim trailing empty columns across the table
+      let maxColIndex = 0;
+      for (const r of tableRows) {
+        for (let c = r.length - 1; c >= 0; c--) {
+          if (r[c] !== '') {
+            if (c > maxColIndex) maxColIndex = c;
+            break;
+          }
+        }
+      }
+      const trimmedRows = tableRows.map((r) => r.slice(0, Math.min(maxColIndex + 1, 16)));
+      blocks.push({
+        id: `blk-${++idx}`,
+        kind: 'table',
+        sheetName,
+        text: trimmedRows[0].filter(Boolean).join(' — '),
+        rows: trimmedRows,
+      });
+      tableRows = [];
+    };
+
+    for (const rawRow of matrix) {
+      const cells = rawRow.map((cell) => {
+        if (cell === null || cell === undefined) return '';
+        if (cell instanceof Date) return cell.toISOString().slice(0, 10);
+        if (typeof cell === 'number') {
+          return Number.isInteger(cell)
+            ? cell.toLocaleString('vi-VN')
+            : cell.toLocaleString('vi-VN', { maximumFractionDigits: 2 });
+        }
+        return String(cell).replace(/\s+/g, ' ').trim();
+      });
+
+      const nonEmpty = cells.filter((c) => c.length > 0);
+      if (nonEmpty.length === 0) {
+        flushSheetTable();
+        continue;
+      }
+
+      // Single-column long narrative text inside Excel audit templates
+      if (nonEmpty.length === 1 && nonEmpty[0].length > 25 && tableRows.length === 0) {
+        const lineText = nonEmpty[0];
+        const headingLvl = detectHeadingLevel(lineText);
+        blocks.push({
+          id: `blk-${++idx}`,
+          kind: headingLvl ? 'heading' : 'paragraph',
+          level: headingLvl,
+          sheetName,
+          text: lineText,
+        });
+      } else {
+        tableRows.push(cells);
+      }
+    }
+
+    flushSheetTable();
+  }
+
+  return {
+    blocks,
+    sheetNames: workbook.SheetNames,
+  };
+}
+
+async function parsePdfFile(filePath: string, buffer: Buffer): Promise<RawBlock[]> {
+  // Prefer PyMuPDF via Python if installed (gives crisp Unicode Vietnamese extraction)
+  try {
+    const pyScript = [
+      'import sys, json',
+      'try:\n import pymupdf as fitz\nexcept ImportError:\n import fitz',
+      'doc = fitz.open(sys.argv[1])',
+      'pages = [page.get_text("text") for page in doc]',
+      'sys.stdout.buffer.write(json.dumps({"text": "\\n\\n".join(pages)}, ensure_ascii=False).encode("utf-8"))',
+    ].join('; ');
+
+    const { stdout } = await execFileAsync('python', ['-c', pyScript, filePath], {
+      maxBuffer: 25 * 1024 * 1024,
+    });
+    const parsed = JSON.parse(stdout) as { text: string };
+    if (parsed.text && parsed.text.trim()) {
+      return parsePlainTextToBlocks(parsed.text);
+    }
+  } catch {
+    // Fallback to pdf-parse in Node
+  }
+
+  const pdfParseModule = await import('pdf-parse');
+  const pdfParse = pdfParseModule.default;
+  const data = await pdfParse(buffer);
+  return parsePlainTextToBlocks(data.text || '');
+}
+
+function parseRtfText(rawRtf: string): RawBlock[] {
+  const stripped = rawRtf
+    .replace(/\\par[d]?/g, '\n')
+    .replace(/\\tab/g, '\t')
+    .replace(/\\'([0-9a-fA-F]{2})/g, (_, hex: string) => String.fromCharCode(Number.parseInt(hex, 16)))
+    .replace(/\\[a-z]+-?\d*\s?/gi, '')
+    .replace(/[{}]/g, '');
+  return parsePlainTextToBlocks(stripped);
+}
+
+export async function parseDocumentFromPath(
+  filePath: string,
+  originalName?: string
+): Promise<ParsedDocument> {
+  const stat = await fs.stat(filePath);
+  const fileName = originalName ?? path.basename(filePath);
+  // Handle double extensions like ".xls.xls" gracefully
+  const lowerName = fileName.toLowerCase();
+  let ext = path.extname(lowerName);
+  if (!ext && lowerName.includes('.')) {
+    ext = `.${lowerName.split('.').pop()}`;
+  }
+
+  const buffer = await fs.readFile(filePath);
+  let rawBlocks: RawBlock[] = [];
+  let sheetNames: string[] | undefined;
+
+  if (ext === '.docx') {
+    rawBlocks = await parseDocxBuffer(buffer);
+  } else if (ext === '.doc') {
+    // Check magic bytes: some .doc files are actually OOXML zip or RTF disguised as .doc
+    const magicHex = buffer.subarray(0, 4).toString('hex');
+    const magicAscii = buffer.subarray(0, 5).toString('ascii');
+    if (magicHex === '504b0304') {
+      rawBlocks = await parseDocxBuffer(buffer);
+    } else if (magicAscii === '{\\rtf') {
+      rawBlocks = parseRtfText(buffer.toString('latin1'));
+    } else {
+      rawBlocks = await parseLegacyDocFile(filePath);
+    }
+  } else if (ext === '.xls' || ext === '.xlsx' || ext === '.csv') {
+    const res = parseSpreadsheetBuffer(buffer);
+    rawBlocks = res.blocks;
+    sheetNames = res.sheetNames;
+  } else if (ext === '.pdf') {
+    rawBlocks = await parsePdfFile(filePath, buffer);
+  } else if (ext === '.html' || ext === '.htm') {
+    rawBlocks = parseHtmlToBlocks(buffer.toString('utf-8'));
+  } else if (ext === '.rtf') {
+    rawBlocks = parseRtfText(buffer.toString('utf-8'));
+  } else if (ext === '.json') {
+    try {
+      const pretty = JSON.stringify(JSON.parse(buffer.toString('utf-8')), null, 2);
+      rawBlocks = [{ id: 'blk-1', kind: 'code', text: pretty }];
+    } catch {
+      rawBlocks = parsePlainTextToBlocks(buffer.toString('utf-8'));
+    }
+  } else {
+    // .txt, .md, and any other text format
+    rawBlocks = parsePlainTextToBlocks(buffer.toString('utf-8'));
+  }
+
+  const enriched = analyzeAndEnrichBlocks(rawBlocks);
+  const estimatedReadMinutes = Math.max(1, Math.ceil(enriched.wordCount / 210));
+  const idHash = crypto
+    .createHash('sha1')
+    .update(`${fileName}:${stat.size}:${filePath}`)
+    .digest('hex')
+    .slice(0, 12);
+
+  return {
+    id: `doc-${idHash}`,
+    fileName,
+    filePath,
+    extension: ext || '.txt',
+    fileSize: stat.size,
+    importedAt: new Date().toISOString(),
+    wordCount: enriched.wordCount,
+    estimatedReadMinutes,
+    sheetNames,
+    blocks: enriched.blocks,
+    outline: enriched.outline,
+    autoTakeaways: enriched.autoTakeaways,
+    glossaryHits: enriched.glossaryHits,
+    summaryStats: enriched.summaryStats,
+  };
+}

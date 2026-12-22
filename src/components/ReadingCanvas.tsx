@@ -1,0 +1,830 @@
+import { useEffect, useRef, useState } from 'react';
+import {
+  Bookmark,
+  Eye,
+  FileText,
+  MousePointer,
+  PanelLeftOpen,
+  Search,
+  Sparkles,
+  Square,
+  Upload,
+  X,
+} from 'lucide-react';
+import { MARK_COLORS, MARK_COLOR_LIST } from '../constants/highlightCategories.ts';
+import type {
+  BlockFrameMark,
+  DocumentBlock,
+  InlineMarkStyle,
+  InlineTextMark,
+  MarkColor,
+  ParsedDocument,
+} from '../types/document.ts';
+import type { ActiveToolMode } from '../store/useReaderStore.ts';
+
+interface SelectionMiniBar {
+  blockId: string;
+  selectedText: string;
+  x: number;
+  y: number;
+}
+
+interface ReadingCanvasProps {
+  isLeftSidebarOpen: boolean;
+  onOpenLeftSidebar: () => void;
+  isSavedDrawerOpen: boolean;
+  onToggleSavedDrawer: () => void;
+  isAiDrawerOpen: boolean;
+  onToggleAiDrawer: () => void;
+  onAskAiAboutSelection: (text: string) => void;
+
+  openDocs: ParsedDocument[];
+  activeDoc: ParsedDocument | null;
+  isParsingDoc: boolean;
+  parseError: string | null;
+
+  searchQuery: string;
+  onSearchChange: (q: string) => void;
+  showOnlyMarked: boolean;
+  onToggleShowOnlyMarked: () => void;
+  showAutoHints: boolean;
+  onToggleShowAutoHints: () => void;
+  fontSizeStep: number;
+  onAdjustFontSize: (delta: number) => void;
+  activeBlockId: string | null;
+  activeSheetFilter: string | 'all';
+  onSheetFilterChange: (sheet: string | 'all') => void;
+
+  toolMode: ActiveToolMode;
+  onToolModeChange: (mode: ActiveToolMode) => void;
+  activeColor: MarkColor;
+  onActiveColorChange: (color: MarkColor) => void;
+
+  frameMarks: BlockFrameMark[];
+  inlineMarks: InlineTextMark[];
+  onToggleFrameMark: (docId: string, blockId: string, color?: MarkColor) => void;
+  onAddInlineMark: (payload: {
+    docId: string;
+    blockId: string;
+    text: string;
+    style: InlineMarkStyle;
+    color: MarkColor;
+  }) => void;
+  onRemoveInlineMark: (id: string) => void;
+
+  onSelectOpenDoc: (docId: string) => void;
+  onCloseOpenDoc: (docId: string) => void;
+  onUploadFiles: (files: File[]) => void;
+  onQuickOpenSample: () => void;
+}
+
+function escapeRegExp(str: string): string {
+  return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function renderFormattedText(
+  text: string,
+  searchQuery: string,
+  blockInlineMarks: InlineTextMark[],
+  onRemoveInlineMark: (id: string) => void
+) {
+  if (!text) return null;
+
+  const tokens: Array<{
+    phrase: string;
+    kind: 'search' | 'inline';
+    mark?: InlineTextMark;
+  }> = [];
+
+  if (searchQuery.trim().length >= 2) {
+    tokens.push({ phrase: searchQuery.trim(), kind: 'search' });
+  }
+
+  for (const m of blockInlineMarks) {
+    if (m.text.trim().length >= 1) {
+      tokens.push({ phrase: m.text.trim(), kind: 'inline', mark: m });
+    }
+  }
+
+  if (tokens.length === 0) return text;
+
+  tokens.sort((a, b) => b.phrase.length - a.phrase.length);
+  const pattern = tokens.map((t) => escapeRegExp(t.phrase)).join('|');
+  if (!pattern) return text;
+
+  const regex = new RegExp(`(${pattern})`, 'gi');
+  const parts = text.split(regex);
+
+  return parts.map((part, idx) => {
+    if (!part) return null;
+    const lower = part.toLowerCase();
+    const hit = tokens.find((t) => t.phrase.toLowerCase() === lower);
+    if (!hit) return <span key={idx}>{part}</span>;
+
+    if (hit.kind === 'search') {
+      return (
+        <mark key={idx} className="search-hit">
+          {part}
+        </mark>
+      );
+    }
+
+    const mark = hit.mark!;
+    const c = MARK_COLORS[mark.color];
+
+    if (mark.style === 'bold') {
+      return (
+        <strong
+          key={idx}
+          className="user-bold-word"
+          title="Nhấp để bỏ bôi đậm"
+          onClick={(e) => {
+            e.stopPropagation();
+            onRemoveInlineMark(mark.id);
+          }}
+        >
+          {part}
+        </strong>
+      );
+    }
+
+    if (mark.style === 'bold-highlight') {
+      return (
+        <mark
+          key={idx}
+          className="user-color-word is-bold"
+          style={{ backgroundColor: c.inlineBg, color: c.inlineText }}
+          title="Nhấp để bỏ đánh dấu từ này"
+          onClick={(e) => {
+            e.stopPropagation();
+            onRemoveInlineMark(mark.id);
+          }}
+        >
+          {part}
+        </mark>
+      );
+    }
+
+    return (
+      <mark
+        key={idx}
+        className="user-color-word"
+        style={{ backgroundColor: c.inlineBg, color: c.inlineText }}
+        title="Nhấp để bỏ tô màu từ này"
+        onClick={(e) => {
+          e.stopPropagation();
+          onRemoveInlineMark(mark.id);
+        }}
+      >
+        {part}
+      </mark>
+    );
+  });
+}
+
+export function ReadingCanvas({
+  isLeftSidebarOpen,
+  onOpenLeftSidebar,
+  isSavedDrawerOpen,
+  onToggleSavedDrawer,
+  isAiDrawerOpen,
+  onToggleAiDrawer,
+  onAskAiAboutSelection,
+  openDocs,
+  activeDoc,
+  isParsingDoc,
+  parseError,
+  searchQuery,
+  onSearchChange,
+  showOnlyMarked,
+  onToggleShowOnlyMarked,
+  showAutoHints,
+  onToggleShowAutoHints,
+  fontSizeStep,
+  onAdjustFontSize,
+  activeBlockId,
+  activeSheetFilter,
+  onSheetFilterChange,
+  toolMode,
+  onToolModeChange,
+  activeColor,
+  onActiveColorChange,
+  frameMarks,
+  inlineMarks,
+  onToggleFrameMark,
+  onAddInlineMark,
+  onRemoveInlineMark,
+  onSelectOpenDoc,
+  onCloseOpenDoc,
+  onUploadFiles,
+  onQuickOpenSample,
+}: ReadingCanvasProps) {
+  const [miniBar, setMiniBar] = useState<SelectionMiniBar | null>(null);
+  const [isDragOver, setIsDragOver] = useState(false);
+  const viewportRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!activeBlockId) return;
+    const el = document.getElementById(`doc-block-${activeBlockId}`);
+    if (el) {
+      el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
+  }, [activeBlockId]);
+
+  useEffect(() => {
+    const clearOnScroll = () => setMiniBar(null);
+    const vp = viewportRef.current;
+    vp?.addEventListener('scroll', clearOnScroll, { passive: true });
+    return () => vp?.removeEventListener('scroll', clearOnScroll);
+  }, []);
+
+  const docFrames = activeDoc ? frameMarks.filter((f) => f.docId === activeDoc.id) : [];
+  const docInlines = activeDoc ? inlineMarks.filter((m) => m.docId === activeDoc.id) : [];
+  const totalDocMarks = docFrames.length + docInlines.length;
+
+  const handleMouseUpOnDocument = () => {
+    if (!activeDoc || toolMode === 'frame-painter') return;
+
+    const sel = window.getSelection();
+    if (!sel || sel.isCollapsed) {
+      setMiniBar(null);
+      return;
+    }
+
+    const text = sel.toString().trim();
+    if (text.length < 1 || text.length > 600) {
+      setMiniBar(null);
+      return;
+    }
+
+    let node: Node | null = sel.anchorNode;
+    let blockId: string | null = null;
+    while (node && node !== document.body) {
+      if (node instanceof HTMLElement && node.dataset.blockId) {
+        blockId = node.dataset.blockId;
+        break;
+      }
+      node = node.parentNode;
+    }
+
+    if (!blockId) {
+      setMiniBar(null);
+      return;
+    }
+
+    const rect = sel.getRangeAt(0).getBoundingClientRect();
+    setMiniBar({
+      blockId,
+      selectedText: text,
+      x: Math.max(160, Math.min(window.innerWidth - 160, rect.left + rect.width / 2)),
+      y: Math.max(76, rect.top - 10),
+    });
+  };
+
+  const applySelectionFormat = (style: InlineMarkStyle, color?: MarkColor) => {
+    if (!miniBar || !activeDoc) return;
+    onAddInlineMark({
+      docId: activeDoc.id,
+      blockId: miniBar.blockId,
+      text: miniBar.selectedText,
+      style,
+      color: color ?? activeColor,
+    });
+    window.getSelection()?.removeAllRanges();
+    setMiniBar(null);
+  };
+
+  const applyFrameFromSelection = () => {
+    if (!miniBar || !activeDoc) return;
+    onToggleFrameMark(activeDoc.id, miniBar.blockId, activeColor);
+    window.getSelection()?.removeAllRanges();
+    setMiniBar(null);
+  };
+
+  const visibleBlocks: DocumentBlock[] = activeDoc
+    ? activeDoc.blocks.filter((blk) => {
+        if (activeSheetFilter !== 'all' && blk.sheetName && blk.sheetName !== activeSheetFilter) {
+          return false;
+        }
+
+        const hasFrame = docFrames.some((f) => f.blockId === blk.id);
+        const hasInline = docInlines.some((m) => m.blockId === blk.id);
+        const hasAuto = showAutoHints && blk.autoCategory !== undefined;
+
+        if (showOnlyMarked) {
+          if (blk.kind === 'heading' || blk.kind === 'sheet-header') return true;
+          if (!hasFrame && !hasInline && !hasAuto) return false;
+        }
+
+        if (searchQuery.trim().length >= 2) {
+          const q = searchQuery.trim().toLowerCase();
+          const rowStr = blk.rows ? blk.rows.map((r) => r.join(' ')).join(' ').toLowerCase() : '';
+          return blk.text.toLowerCase().includes(q) || rowStr.includes(q);
+        }
+
+        return true;
+      })
+    : [];
+
+  const fontSizePx = 17 + fontSizeStep * 1.5;
+
+  return (
+    <main
+      className={`clean-reader-main ${isDragOver ? 'is-drag-over' : ''}`}
+      onDragOver={(e) => {
+        e.preventDefault();
+        setIsDragOver(true);
+      }}
+      onDragLeave={() => setIsDragOver(false)}
+      onDrop={(e) => {
+        e.preventDefault();
+        setIsDragOver(false);
+        const files = Array.from(e.dataTransfer.files);
+        if (files.length > 0) onUploadFiles(files);
+      }}
+    >
+      {/* Top Unified Minimalist Header */}
+      <header className="minimal-topbar">
+        <div className="topbar-left">
+          {!isLeftSidebarOpen && (
+            <button
+              type="button"
+              className="icon-btn"
+              onClick={onOpenLeftSidebar}
+              title="Mở danh sách tài liệu"
+            >
+              <PanelLeftOpen size={18} />
+            </button>
+          )}
+
+          {openDocs.length > 0 ? (
+            <div className="clean-tabs">
+              {openDocs.map((doc) => (
+                <div
+                  key={doc.id}
+                  className={`clean-tab ${activeDoc?.id === doc.id ? 'is-active' : ''}`}
+                  onClick={() => onSelectOpenDoc(doc.id)}
+                  title={doc.fileName}
+                >
+                  <span className="clean-tab-name">{doc.fileName}</span>
+                  <button
+                    type="button"
+                    className="clean-tab-close"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onCloseOpenDoc(doc.id);
+                    }}
+                  >
+                    <X size={13} />
+                  </button>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <span className="topbar-placeholder">Chọn tài liệu bên trái hoặc kéo thả file vào đây</span>
+          )}
+        </div>
+
+        <div className="topbar-right">
+          {activeDoc && (
+            <>
+              {/* Mode Switcher: Quét chọn từ vs Đóng khung đoạn */}
+            <div className="tool-segmented" role="group" aria-label="Công cụ đánh dấu">
+              <button
+                type="button"
+                className={toolMode === 'select-text' ? 'is-active' : ''}
+                onClick={() => onToolModeChange('select-text')}
+                title="Quét chuột chọn từ để Bôi đậm hoặc Tô màu"
+              >
+                <MousePointer size={14} />
+                <span>Chọn từ / Bôi đậm</span>
+              </button>
+              <button
+                type="button"
+                className={toolMode === 'frame-painter' ? 'is-active' : ''}
+                onClick={() => onToolModeChange('frame-painter')}
+                title="Nhấp trực tiếp vào đoạn văn hoặc bảng bất kỳ để đóng khung highlight"
+              >
+                <Square size={14} />
+                <span>Đóng khung đoạn</span>
+              </button>
+            </div>
+
+            {/* Color Swatches */}
+            <div className="color-swatches" title="Màu đánh dấu">
+              {MARK_COLOR_LIST.map((c) => (
+                <button
+                  key={c.id}
+                  type="button"
+                  className={`swatch-dot ${activeColor === c.id ? 'is-selected' : ''}`}
+                  style={{ backgroundColor: c.swatch }}
+                  onClick={() => onActiveColorChange(c.id)}
+                  title={`Màu ${c.label}`}
+                />
+              ))}
+            </div>
+
+            <div className="topbar-divider" />
+
+            {/* Search */}
+            <div className="compact-search">
+              <Search size={14} />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => onSearchChange(e.target.value)}
+                placeholder="Tìm từ..."
+              />
+              {searchQuery && (
+                <button type="button" onClick={() => onSearchChange('')}>
+                  <X size={12} />
+                </button>
+              )}
+            </div>
+
+            {/* Filter only marked */}
+            <button
+              type="button"
+              className={`pill-toggle ${showOnlyMarked ? 'is-on' : ''}`}
+              onClick={onToggleShowOnlyMarked}
+              title="Chỉ hiện các đoạn bạn đã đóng khung hoặc bôi đậm"
+            >
+              <Eye size={14} />
+              <span>Chỉ xem đã đánh dấu</span>
+            </button>
+
+            {/* Optional subtle auto hint */}
+            <button
+              type="button"
+              className={`pill-toggle ${showAutoHints ? 'is-on' : ''}`}
+              onClick={onToggleShowAutoHints}
+              title="Bật/tắt vạch gợi ý điểm chính tự động bên lề trái"
+            >
+              <Sparkles size={14} />
+              <span>Gợi ý lề</span>
+            </button>
+
+            {/* Font size */}
+            <div className="font-controls">
+              <button type="button" onClick={() => onAdjustFontSize(-1)} title="Thu nhỏ chữ">
+                A-
+              </button>
+              <button type="button" onClick={() => onAdjustFontSize(1)} title="Phóng to chữ">
+                A+
+              </button>
+            </div>
+
+              {/* Saved Marks Drawer button */}
+              <button
+                type="button"
+                className={`pill-toggle ${isSavedDrawerOpen ? 'is-on' : ''}`}
+                onClick={onToggleSavedDrawer}
+                title="Xem danh sách các khung & từ đã bôi đậm"
+              >
+                <Bookmark size={14} />
+                <span>Đã lưu ({totalDocMarks})</span>
+              </button>
+            </>
+          )}
+
+          {/* AI Assistant Drawer button — always visible */}
+          <button
+            type="button"
+            className={`pill-toggle ai-topbar-btn ${isAiDrawerOpen ? 'is-on' : ''}`}
+            onClick={onToggleAiDrawer}
+            title="Mở trợ lý AI đọc & phân tích văn bản"
+          >
+            <Sparkles size={14} />
+            <span>Trợ lý AI</span>
+          </button>
+        </div>
+      </header>
+
+      {/* Excel Sheet selector (only appears on multi-sheet Excel files) */}
+      {activeDoc?.sheetNames && activeDoc.sheetNames.length > 1 && (
+        <div className="clean-sheet-bar">
+          <button
+            type="button"
+            className={activeSheetFilter === 'all' ? 'is-active' : ''}
+            onClick={() => onSheetFilterChange('all')}
+          >
+            Tất cả Sheet ({activeDoc.sheetNames.length})
+          </button>
+          {activeDoc.sheetNames.map((sheet) => (
+            <button
+              key={sheet}
+              type="button"
+              className={activeSheetFilter === sheet ? 'is-active' : ''}
+              onClick={() => onSheetFilterChange(sheet)}
+            >
+              {sheet}
+            </button>
+          ))}
+        </div>
+      )}
+
+      {/* Subtle mode hint banner when Frame Painter mode is active */}
+      {activeDoc && toolMode === 'frame-painter' && (
+        <div className="frame-mode-banner">
+          <span>
+            Đang bật chế độ <strong>Đóng khung đoạn</strong> — Nhấp vào bất kỳ đoạn văn hoặc bảng nào để đóng/bỏ khung màu.
+          </span>
+          <button type="button" onClick={() => onToolModeChange('select-text')}>
+            Xong (Về chế độ chọn từ)
+          </button>
+        </div>
+      )}
+
+      {/* Floating Mini Toolbar on Text Selection */}
+      {miniBar && (
+        <div
+          className="selection-minibar"
+          style={{ left: `${miniBar.x}px`, top: `${miniBar.y}px` }}
+          onMouseDown={(e) => e.preventDefault()}
+        >
+          <button
+            type="button"
+            className="minibar-btn bold-btn"
+            onClick={() => applySelectionFormat('bold')}
+            title="Chỉ bôi đậm từ/cụm từ này"
+          >
+            <strong>B</strong> Đậm
+          </button>
+
+          <button
+            type="button"
+            className="minibar-btn"
+            onClick={() => applySelectionFormat('bold-highlight', activeColor)}
+            title="Bôi đậm kèm tô nền màu đang chọn"
+          >
+            <strong>B</strong> + Tô màu
+          </button>
+
+          <div className="minibar-sep" />
+
+          {MARK_COLOR_LIST.map((c) => (
+            <button
+              key={c.id}
+              type="button"
+              className="minibar-color"
+              style={{ backgroundColor: c.swatch }}
+              onClick={() => applySelectionFormat('highlight', c.id)}
+              title={`Tô màu ${c.label}`}
+            />
+          ))}
+
+          <div className="minibar-sep" />
+
+          <button
+            type="button"
+            className="minibar-btn"
+            onClick={applyFrameFromSelection}
+            title="Đóng khung toàn bộ đoạn chứa câu này"
+          >
+            <Square size={13} /> Khung cả đoạn
+          </button>
+
+          <div className="minibar-sep" />
+
+          <button
+            type="button"
+            className="minibar-btn"
+            onClick={() => {
+              const selected = miniBar.selectedText;
+              window.getSelection()?.removeAllRanges();
+              setMiniBar(null);
+              onAskAiAboutSelection(selected);
+            }}
+            title="Hỏi AI giải thích đoạn chữ này"
+          >
+            <Sparkles size={13} /> Hỏi AI
+          </button>
+        </div>
+      )}
+
+      {/* Clean Centered Reading Viewport */}
+      <div
+        className="clean-viewport"
+        ref={viewportRef}
+        onMouseUp={handleMouseUpOnDocument}
+      >
+        {isParsingDoc && (
+          <div className="simple-status-box">
+            <div className="simple-spinner" />
+            <span>Đang mở tài liệu...</span>
+          </div>
+        )}
+
+        {parseError && <div className="simple-error-box">{parseError}</div>}
+
+        {!activeDoc && !isParsingDoc && (
+          <div className="minimal-empty-state">
+            <FileText size={34} strokeWidth={1.5} />
+            <h2>Không gian đọc tài liệu tối giản</h2>
+            <p>
+              Hỗ trợ đọc trực tiếp Word (<code>.doc</code>, <code>.docx</code>), Excel (<code>.xls</code>,{' '}
+              <code>.xlsx</code>), <code>.pdf</code>, <code>.txt</code>, <code>.md</code>.
+              <br />
+              Quét chọn bất kỳ từ nào để <strong>Bôi đậm / Tô màu</strong>, hoặc bấm <strong>Đóng khung</strong> để đánh dấu cả đoạn quan trọng.
+            </p>
+            <div className="empty-actions">
+              <button type="button" className="btn-primary" onClick={onQuickOpenSample}>
+                Mở tài liệu mẫu từ thư mục CTKTM
+              </button>
+              <label className="btn-outline">
+                <Upload size={15} />
+                <span>Chọn file từ máy</span>
+                <input
+                  type="file"
+                  multiple
+                  accept=".doc,.docx,.xls,.xlsx,.csv,.pdf,.txt,.md,.rtf,.html,.json"
+                  onChange={(e) => {
+                    const files = Array.from(e.target.files ?? []);
+                    if (files.length > 0) onUploadFiles(files);
+                    e.target.value = '';
+                  }}
+                />
+              </label>
+            </div>
+          </div>
+        )}
+
+        {activeDoc && (
+          <article
+            className={`clean-paper ${toolMode === 'frame-painter' ? 'is-frame-cursor' : ''}`}
+            style={{ fontSize: `${fontSizePx}px` }}
+          >
+            <header className="clean-doc-header">
+              <h1>{activeDoc.fileName}</h1>
+              <div className="clean-doc-meta">
+                <span>{activeDoc.extension.replace('.', '').toUpperCase()}</span>
+                <span>•</span>
+                <span>{activeDoc.wordCount.toLocaleString('vi-VN')} từ</span>
+                <span>•</span>
+                <span>~{activeDoc.estimatedReadMinutes} phút đọc</span>
+              </div>
+            </header>
+
+            <div className="clean-doc-body">
+              {visibleBlocks.length === 0 ? (
+                <p className="empty-filter-text">
+                  Không có nội dung khớp với bộ lọc hiện tại.
+                </p>
+              ) : (
+                visibleBlocks.map((blk) => {
+                  const frame = docFrames.find((f) => f.blockId === blk.id);
+                  const frameColor = frame ? MARK_COLORS[frame.color] : null;
+                  const blockInlines = docInlines.filter((m) => m.blockId === blk.id);
+                  const isFocused = activeBlockId === blk.id;
+                  const hasSubtleAutoHint = showAutoHints && blk.autoCategory !== undefined && !frame;
+
+                  if (blk.kind === 'sheet-header') {
+                    return (
+                      <div
+                        key={blk.id}
+                        id={`doc-block-${blk.id}`}
+                        className="clean-sheet-heading"
+                      >
+                        {blk.text}
+                      </div>
+                    );
+                  }
+
+                  if (blk.kind === 'heading') {
+                    const Tag = blk.level === 1 ? 'h2' : blk.level === 2 ? 'h3' : 'h4';
+                    return (
+                      <Tag
+                        key={blk.id}
+                        id={`doc-block-${blk.id}`}
+                        data-block-id={blk.id}
+                        className={`clean-heading lvl-${blk.level ?? 2} ${isFocused ? 'is-target' : ''}`}
+                      >
+                        {renderFormattedText(
+                          blk.text,
+                          searchQuery,
+                          blockInlines,
+                          onRemoveInlineMark
+                        )}
+                      </Tag>
+                    );
+                  }
+
+                  const frameStyle = frameColor
+                    ? {
+                        backgroundColor: frameColor.frameBg,
+                        borderColor: frameColor.frameBorder,
+                      }
+                    : undefined;
+
+                  if (blk.kind === 'table' && blk.rows) {
+                    return (
+                      <div
+                        key={blk.id}
+                        id={`doc-block-${blk.id}`}
+                        data-block-id={blk.id}
+                        className={`clean-block clean-table-block ${frame ? 'is-framed' : ''} ${
+                          hasSubtleAutoHint ? 'has-auto-hint' : ''
+                        } ${isFocused ? 'is-target' : ''}`}
+                        style={frameStyle}
+                        onClick={() => {
+                          if (toolMode === 'frame-painter') {
+                            onToggleFrameMark(activeDoc.id, blk.id);
+                          }
+                        }}
+                      >
+                        <button
+                          type="button"
+                          className={`gutter-frame-btn ${frame ? 'is-active' : ''}`}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onToggleFrameMark(activeDoc.id, blk.id);
+                          }}
+                          title={frame ? 'Bỏ đóng khung bảng này' : 'Đóng khung highlight bảng này'}
+                        >
+                          <Square size={13} />
+                        </button>
+
+                        <div className="clean-table-scroll">
+                          <table className="clean-table">
+                            <tbody>
+                              {blk.rows.map((row, rIdx) => (
+                                <tr key={rIdx} className={rIdx === 0 ? 'is-header-row' : ''}>
+                                  {row.map((cell, cIdx) => (
+                                    <td key={cIdx}>
+                                      {renderFormattedText(
+                                        cell,
+                                        searchQuery,
+                                        blockInlines,
+                                        onRemoveInlineMark
+                                      )}
+                                    </td>
+                                  ))}
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+                      </div>
+                    );
+                  }
+
+                  if (blk.kind === 'code') {
+                    return (
+                      <pre
+                        key={blk.id}
+                        id={`doc-block-${blk.id}`}
+                        data-block-id={blk.id}
+                        className="clean-code"
+                      >
+                        {blk.text}
+                      </pre>
+                    );
+                  }
+
+                  return (
+                    <div
+                      key={blk.id}
+                      id={`doc-block-${blk.id}`}
+                      data-block-id={blk.id}
+                      className={`clean-block ${frame ? 'is-framed' : ''} ${
+                        hasSubtleAutoHint ? 'has-auto-hint' : ''
+                      } ${isFocused ? 'is-target' : ''}`}
+                      style={frameStyle}
+                      onClick={() => {
+                        if (toolMode === 'frame-painter') {
+                          onToggleFrameMark(activeDoc.id, blk.id);
+                        }
+                      }}
+                    >
+                      <button
+                        type="button"
+                        className={`gutter-frame-btn ${frame ? 'is-active' : ''}`}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onToggleFrameMark(activeDoc.id, blk.id);
+                        }}
+                        title={frame ? 'Bỏ khung đoạn này' : 'Đóng khung đoạn này'}
+                      >
+                        <Square size={13} />
+                      </button>
+
+                      <p className="clean-paragraph">
+                        {blk.kind === 'list-item' && <span className="clean-bullet">•</span>}
+                        {renderFormattedText(
+                          blk.text,
+                          searchQuery,
+                          blockInlines,
+                          onRemoveInlineMark
+                        )}
+                      </p>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+          </article>
+        )}
+      </div>
+    </main>
+  );
+}
