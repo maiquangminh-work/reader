@@ -1,4 +1,4 @@
-import { useCallback, useEffect } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { LibrarySidebar } from './components/LibrarySidebar.tsx';
 import { ReadingCanvas } from './components/ReadingCanvas.tsx';
 import { SavedMarksDrawer } from './components/DeepDivePanel.tsx';
@@ -8,6 +8,13 @@ import {
   openLocalDocument,
   uploadDocuments,
 } from './services/documentApi.ts';
+import {
+  loadAllChatsFromDb,
+  loadAllRawFilesFromDb,
+  loadRawFileFromDb,
+  loadSavedDocuments,
+  saveRawFileToDb,
+} from './services/sessionDb.ts';
 import { useReaderStore } from './store/useReaderStore.ts';
 import type { FolderTreeNode } from './types/document.ts';
 
@@ -39,7 +46,27 @@ function findAnyFirstFilePath(node: FolderTreeNode | null): string | null {
   return null;
 }
 
+function isPreviewableFile(file: File): boolean {
+  const lower = file.name.toLowerCase();
+  return (
+    file.type === 'application/pdf' ||
+    file.type.startsWith('image/') ||
+    /\.(pdf|png|jpg|jpeg|webp)$/i.test(lower)
+  );
+}
+
+function guessMimeType(file: File): string {
+  if (file.type) return file.type;
+  const lower = file.name.toLowerCase();
+  if (lower.endsWith('.pdf')) return 'application/pdf';
+  if (lower.endsWith('.png')) return 'image/png';
+  if (lower.endsWith('.webp')) return 'image/webp';
+  return 'image/jpeg';
+}
+
 export function App() {
+  const [isReOcrRunning, setIsReOcrRunning] = useState(false);
+
   const corpusDirInput = useReaderStore((s) => s.corpusDirInput);
   const libraryTree = useReaderStore((s) => s.libraryTree);
   const libraryTotalFiles = useReaderStore((s) => s.libraryTotalFiles);
@@ -54,10 +81,14 @@ export function App() {
   const isLeftSidebarOpen = useReaderStore((s) => s.isLeftSidebarOpen);
   const isSavedDrawerOpen = useReaderStore((s) => s.isSavedDrawerOpen);
   const isAiDrawerOpen = useReaderStore((s) => s.isAiDrawerOpen);
+  const isSplitViewOpen = useReaderStore((s) => s.isSplitViewOpen);
+  const rawPreviewUrls = useReaderStore((s) => s.rawPreviewUrls);
 
   const aiProvider = useReaderStore((s) => s.aiProvider);
   const aiGroundingMode = useReaderStore((s) => s.aiGroundingMode);
+  const aiMultiDocScope = useReaderStore((s) => s.aiMultiDocScope);
   const aiPendingSelection = useReaderStore((s) => s.aiPendingSelection);
+  const messagesByDoc = useReaderStore((s) => s.messagesByDoc);
 
   const searchQuery = useReaderStore((s) => s.searchQuery);
   const showOnlyMarked = useReaderStore((s) => s.showOnlyMarked);
@@ -74,7 +105,9 @@ export function App() {
   const setCorpusDirInput = useReaderStore((s) => s.setCorpusDirInput);
   const setLibraryTree = useReaderStore((s) => s.setLibraryTree);
   const setLoadingTree = useReaderStore((s) => s.setLoadingTree);
+  const hydrateFromDb = useReaderStore((s) => s.hydrateFromDb);
   const addOrActivateDocuments = useReaderStore((s) => s.addOrActivateDocuments);
+  const replaceDocument = useReaderStore((s) => s.replaceDocument);
   const setActiveDocId = useReaderStore((s) => s.setActiveDocId);
   const closeDocument = useReaderStore((s) => s.closeDocument);
   const setParsingDoc = useReaderStore((s) => s.setParsingDoc);
@@ -82,9 +115,16 @@ export function App() {
   const toggleLeftSidebar = useReaderStore((s) => s.toggleLeftSidebar);
   const setSavedDrawerOpen = useReaderStore((s) => s.setSavedDrawerOpen);
   const setAiDrawerOpen = useReaderStore((s) => s.setAiDrawerOpen);
+  const toggleSplitView = useReaderStore((s) => s.toggleSplitView);
+  const setRawPreviewUrl = useReaderStore((s) => s.setRawPreviewUrl);
+
   const setAiProvider = useReaderStore((s) => s.setAiProvider);
   const setAiGroundingMode = useReaderStore((s) => s.setAiGroundingMode);
+  const setAiMultiDocScope = useReaderStore((s) => s.setAiMultiDocScope);
   const setAiPendingSelection = useReaderStore((s) => s.setAiPendingSelection);
+  const appendChatMessage = useReaderStore((s) => s.appendChatMessage);
+  const updateChatMessage = useReaderStore((s) => s.updateChatMessage);
+  const clearChatMessages = useReaderStore((s) => s.clearChatMessages);
   const applyAiFrames = useReaderStore((s) => s.applyAiFrames);
 
   const setSearchQuery = useReaderStore((s) => s.setSearchQuery);
@@ -120,6 +160,34 @@ export function App() {
     [setLibraryTree, setLoadingTree]
   );
 
+  // Hydrate persistent reading session (open docs, chat history, original PDF/image previews) from IndexedDB
+  useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      const [docs, chats, rawFiles] = await Promise.all([
+        loadSavedDocuments(),
+        loadAllChatsFromDb(),
+        loadAllRawFilesFromDb(),
+      ]);
+      if (cancelled) return;
+      if (docs.length > 0 || Object.keys(chats).length > 0) {
+        hydrateFromDb(docs, chats);
+      }
+      for (const raw of rawFiles) {
+        const url = URL.createObjectURL(raw.blob);
+        setRawPreviewUrl(raw.docId, {
+          url,
+          mimeType: raw.mimeType,
+          fileName: raw.fileName,
+        });
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   useEffect(() => {
     void loadCorpusDirectory(corpusDirInput);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -148,6 +216,22 @@ export function App() {
     try {
       const res = await uploadDocuments(files);
       if (res.documents.length > 0) {
+        // Match uploaded raw PDF/Image files to parsed docs for Split View & on-demand AI Vision OCR
+        for (const doc of res.documents) {
+          const matchedFile = files.find(
+            (f) => f.name === doc.fileName && f.size === doc.fileSize
+          );
+          if (matchedFile && isPreviewableFile(matchedFile)) {
+            const mimeType = guessMimeType(matchedFile);
+            const url = URL.createObjectURL(matchedFile);
+            setRawPreviewUrl(doc.id, {
+              url,
+              mimeType,
+              fileName: matchedFile.name,
+            });
+            void saveRawFileToDb(doc.id, matchedFile, mimeType, matchedFile.name);
+          }
+        }
         addOrActivateDocuments(res.documents);
       }
       if (res.errors.length > 0) {
@@ -161,6 +245,42 @@ export function App() {
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Lỗi tải file lên.';
       setParsingDoc(false, msg);
+    }
+  };
+
+  const handleReOcrActiveDoc = async () => {
+    if (!activeDoc || isReOcrRunning) return;
+    setIsReOcrRunning(true);
+    setParsingDoc(false, null);
+    try {
+      const stored = await loadRawFileFromDb(activeDoc.id);
+      if (!stored) {
+        setParsingDoc(
+          false,
+          'Không tìm thấy bản gốc PDF/ảnh trong bộ nhớ trình duyệt để chạy lại AI Vision. Hãy tải lại file này.'
+        );
+        return;
+      }
+      const file = new File([stored.blob], stored.fileName, {
+        type: stored.mimeType,
+      });
+      const res = await uploadDocuments([file], { forceVisionOcr: true });
+      if (res.documents.length > 0) {
+        const updated = {
+          ...res.documents[0],
+          id: activeDoc.id, // preserve doc ID so highlights, notes & chat history stay linked
+        };
+        replaceDocument(updated);
+      } else if (res.errors.length > 0) {
+        setParsingDoc(false, res.errors[0].message);
+      }
+    } catch (err) {
+      setParsingDoc(
+        false,
+        err instanceof Error ? err.message : 'Không thể chạy AI Vision OCR.'
+      );
+    } finally {
+      setIsReOcrRunning(false);
     }
   };
 
@@ -183,6 +303,7 @@ export function App() {
   };
 
   const hasRightDrawer = Boolean((isSavedDrawerOpen && activeDoc) || isAiDrawerOpen);
+  const activeRawPreview = activeDoc ? rawPreviewUrls[activeDoc.id] ?? null : null;
 
   return (
     <div
@@ -247,6 +368,11 @@ export function App() {
         onUploadFiles={(files) => void handleUploadFiles(files)}
         onQuickOpenSample={handleQuickOpenSample}
         hasLibraryFiles={libraryTotalFiles > 0}
+        rawPreview={activeRawPreview}
+        isSplitViewOpen={isSplitViewOpen}
+        onToggleSplitView={toggleSplitView}
+        isReOcrRunning={isReOcrRunning}
+        onReOcrWithVision={() => void handleReOcrActiveDoc()}
       />
 
       {isSavedDrawerOpen && activeDoc && (
@@ -266,13 +392,20 @@ export function App() {
       {isAiDrawerOpen && (
         <AiAssistantDrawer
           activeDoc={activeDoc}
+          openDocs={openDocs}
           provider={aiProvider}
           groundingMode={aiGroundingMode}
+          multiDocScope={aiMultiDocScope}
           activeColor={activeColor}
           pendingSelection={aiPendingSelection}
+          messagesByDoc={messagesByDoc}
           onClearPendingSelection={() => setAiPendingSelection(null)}
           onProviderChange={setAiProvider}
           onGroundingModeChange={setAiGroundingMode}
+          onMultiDocScopeChange={setAiMultiDocScope}
+          onAppendMessage={appendChatMessage}
+          onUpdateMessage={updateChatMessage}
+          onClearMessages={clearChatMessages}
           onApplyAiFrames={applyAiFrames}
           onJumpToBlock={handleJumpToBlock}
           onClose={() => setAiDrawerOpen(false)}

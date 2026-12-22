@@ -5,6 +5,10 @@ export type SupportedExtension =
   | '.xlsx'
   | '.csv'
   | '.pdf'
+  | '.png'
+  | '.jpg'
+  | '.jpeg'
+  | '.webp'
   | '.txt'
   | '.md'
   | '.rtf'
@@ -72,6 +76,7 @@ export interface ParsedDocument {
   importedAt: string;
   wordCount: number;
   estimatedReadMinutes: number;
+  ocrUsed?: boolean;
   sheetNames?: string[];
   blocks: DocumentBlock[];
   outline: OutlineSection[];
@@ -158,6 +163,11 @@ export interface AISourceCitation {
   uri: string;
 }
 
+export interface AIChatHistoryItem {
+  role: 'user' | 'assistant';
+  content: string;
+}
+
 export interface AIMessage {
   id: string;
   role: 'user' | 'assistant' | 'error';
@@ -166,5 +176,6 @@ export interface AIMessage {
   groundingMode?: AIGroundingMode;
   sources?: AISourceCitation[];
   suggestedFrames?: AISuggestedFrame[];
+  isStreaming?: boolean;
   createdAt: string;
 }

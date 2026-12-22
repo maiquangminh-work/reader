@@ -8,6 +8,7 @@ import WordExtractor from 'word-extractor';
 import * as XLSX from 'xlsx';
 import type { DocumentBlock, ParsedDocument } from '../../src/types/document.ts';
 import { analyzeAndEnrichBlocks, detectHeadingLevel } from '../analyzer/insightEngine.ts';
+import { extractWithGeminiVision, isGeminiVisionAvailable } from '../ai/visionOcr.ts';
 
 const execFileAsync = promisify(execFile);
 
@@ -115,7 +116,24 @@ function parseHtmlToBlocks(html: string): RawBlock[] {
   return blocks;
 }
 
-function parsePlainTextToBlocks(rawText: string): RawBlock[] {
+function parseMarkdownPipeRow(line: string): string[] | null {
+  const trimmed = line.trim();
+  if (!trimmed.includes('|')) return null;
+  // Require at least 2 pipes or leading+trailing pipe so normal prose with one "|" isn't treated as a table
+  const pipeCount = (trimmed.match(/\|/g) ?? []).length;
+  if (pipeCount < 2) return null;
+  let inner = trimmed;
+  if (inner.startsWith('|')) inner = inner.slice(1);
+  if (inner.endsWith('|')) inner = inner.slice(0, -1);
+  const cells = inner.split('|').map((c) => c.trim());
+  return cells.length >= 2 ? cells : null;
+}
+
+function isMarkdownTableSeparator(cells: string[]): boolean {
+  return cells.every((c) => /^:?-{2,}:?$/.test(c.trim()) || c.trim() === '');
+}
+
+export function parsePlainTextToBlocks(rawText: string): RawBlock[] {
   const blocks: RawBlock[] = [];
   let idx = 0;
 
@@ -157,7 +175,7 @@ function parsePlainTextToBlocks(rawText: string): RawBlock[] {
     const cleanedLine = rawLine.replace(/[\x00-\x08\x0B\x0C\x0E-\x1F]/g, '').trim();
     if (!cleanedLine) {
       if (tableAccumulator.length > 0) {
-        // Tolerate a single blank line between consecutive tab-separated table rows
+        // Tolerate a single blank line between consecutive tab-separated or pipe-separated table rows
         const nextLine = lines[i + 1];
         if (nextLine && nextLine.includes('\t')) {
           const nextCells = nextLine
@@ -166,6 +184,9 @@ function parsePlainTextToBlocks(rawText: string): RawBlock[] {
           if (nextCells.filter(Boolean).length >= 2) {
             continue;
           }
+        }
+        if (nextLine && parseMarkdownPipeRow(nextLine)) {
+          continue;
         }
         flushTable();
       }
@@ -196,6 +217,18 @@ function parsePlainTextToBlocks(rawText: string): RawBlock[] {
         text: `Trang ${standalonePageLabel[1]}`,
       });
       continue;
+    }
+
+    // Markdown pipe-separated table rows (e.g. from .md or Gemini Vision OCR)
+    const pipeCells = parseMarkdownPipeRow(cleanedLine);
+    if (pipeCells) {
+      if (isMarkdownTableSeparator(pipeCells)) {
+        continue;
+      }
+      if (pipeCells.filter(Boolean).length >= 2) {
+        tableAccumulator.push(pipeCells);
+        continue;
+      }
     }
 
     // Tab-separated rows (common in WordExtractor .doc and coordinate-aware PDF tables)
@@ -532,9 +565,17 @@ function parseRtfText(rawRtf: string): RawBlock[] {
   return parsePlainTextToBlocks(stripped);
 }
 
+const IMAGE_MIME_BY_EXT: Record<string, string> = {
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.webp': 'image/webp',
+};
+
 export async function parseDocumentFromPath(
   filePath: string,
-  originalName?: string
+  originalName?: string,
+  options?: { forceVisionOcr?: boolean }
 ): Promise<ParsedDocument> {
   const stat = await fs.stat(filePath);
   const fileName = originalName ?? path.basename(filePath);
@@ -548,8 +589,17 @@ export async function parseDocumentFromPath(
   const buffer = await fs.readFile(filePath);
   let rawBlocks: RawBlock[] = [];
   let sheetNames: string[] | undefined;
+  let ocrUsed = false;
 
-  if (ext === '.docx') {
+  if (ext in IMAGE_MIME_BY_EXT) {
+    const markdown = await extractWithGeminiVision(
+      buffer,
+      IMAGE_MIME_BY_EXT[ext],
+      fileName
+    );
+    rawBlocks = parsePlainTextToBlocks(markdown);
+    ocrUsed = true;
+  } else if (ext === '.docx') {
     rawBlocks = await parseDocxBuffer(buffer);
   } else if (ext === '.doc') {
     // Check magic bytes: some .doc files are actually OOXML zip or RTF disguised as .doc
@@ -567,7 +617,42 @@ export async function parseDocumentFromPath(
     rawBlocks = res.blocks;
     sheetNames = res.sheetNames;
   } else if (ext === '.pdf') {
-    rawBlocks = await parsePdfFile(filePath, buffer);
+    if (options?.forceVisionOcr) {
+      const markdown = await extractWithGeminiVision(
+        buffer,
+        'application/pdf',
+        fileName
+      );
+      rawBlocks = parsePlainTextToBlocks(markdown);
+      ocrUsed = true;
+    } else {
+      rawBlocks = await parsePdfFile(filePath, buffer);
+      // Auto-detect scanned PDF (nearly empty extracted text) and fallback to Gemini Vision OCR if key is present
+      const extractedWords = rawBlocks.reduce(
+        (sum, b) => sum + (b.text ? b.text.trim().split(/\s+/).filter(Boolean).length : 0),
+        0
+      );
+      if (
+        extractedWords < 25 &&
+        buffer.length <= 18 * 1024 * 1024 &&
+        isGeminiVisionAvailable()
+      ) {
+        try {
+          const markdown = await extractWithGeminiVision(
+            buffer,
+            'application/pdf',
+            fileName
+          );
+          const ocrBlocks = parsePlainTextToBlocks(markdown);
+          if (ocrBlocks.length > 0) {
+            rawBlocks = ocrBlocks;
+            ocrUsed = true;
+          }
+        } catch {
+          // Keep standard extraction if Vision OCR fails
+        }
+      }
+    }
   } else if (ext === '.html' || ext === '.htm') {
     rawBlocks = parseHtmlToBlocks(buffer.toString('utf-8'));
   } else if (ext === '.rtf') {
@@ -601,6 +686,7 @@ export async function parseDocumentFromPath(
     importedAt: new Date().toISOString(),
     wordCount: enriched.wordCount,
     estimatedReadMinutes,
+    ocrUsed: ocrUsed || undefined,
     sheetNames,
     blocks: enriched.blocks,
     outline: enriched.outline,

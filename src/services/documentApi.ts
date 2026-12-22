@@ -1,5 +1,6 @@
 import type {
   AIActionType,
+  AIChatHistoryItem,
   AIGroundingMode,
   AIProviderId,
   AIProviderStatus,
@@ -7,6 +8,7 @@ import type {
   AISuggestedFrame,
   BlockFrameMark,
   FolderTreeNode,
+  InlineTextMark,
   ParsedDocument,
 } from '../types/document.ts';
 
@@ -17,7 +19,10 @@ export interface LibraryTreeResponse {
   cloudMode?: boolean;
 }
 
-async function parseJsonSafe<T>(res: Response, fallbackMsg: string): Promise<T & { error?: string }> {
+async function parseJsonSafe<T>(
+  res: Response,
+  fallbackMsg: string
+): Promise<T & { error?: string }> {
   const raw = await res.text();
   if (!raw.trim()) {
     throw new Error(`${fallbackMsg} (HTTP ${res.status}: phản hồi trống).`);
@@ -59,7 +64,10 @@ export async function openLocalDocument(filePath: string): Promise<ParsedDocumen
   return data.document;
 }
 
-export async function uploadDocuments(files: File[]): Promise<{
+export async function uploadDocuments(
+  files: File[],
+  options?: { forceVisionOcr?: boolean }
+): Promise<{
   documents: ParsedDocument[];
   errors: Array<{ fileName: string; message: string }>;
 }> {
@@ -67,7 +75,8 @@ export async function uploadDocuments(files: File[]): Promise<{
   for (const file of files) {
     formData.append('files', file);
   }
-  const res = await fetch('/api/documents/upload', {
+  const query = options?.forceVisionOcr ? '?ocr=true' : '';
+  const res = await fetch(`/api/documents/upload${query}`, {
     method: 'POST',
     body: formData,
   });
@@ -84,21 +93,35 @@ export async function uploadDocuments(files: File[]): Promise<{
   };
 }
 
+function triggerBlobDownload(blob: Blob, fileName: string) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = fileName;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+}
+
 export async function exportDocumentToWord(
   doc: ParsedDocument,
-  frameMarks: BlockFrameMark[]
+  frameMarks: BlockFrameMark[],
+  inlineMarks: InlineTextMark[]
 ): Promise<void> {
   const res = await fetch('/api/documents/export-docx', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
       document: {
+        id: doc.id,
         fileName: doc.fileName,
         extension: doc.extension,
         wordCount: doc.wordCount,
         blocks: doc.blocks,
       },
       frameMarks: frameMarks.filter((f) => f.docId === doc.id),
+      inlineMarks: inlineMarks.filter((m) => m.docId === doc.id),
     }),
   });
 
@@ -112,14 +135,41 @@ export async function exportDocumentToWord(
 
   const blob = await res.blob();
   const baseName = doc.fileName.replace(/\.[^.]+$/, '') || 'tai-lieu';
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = `${baseName}.docx`;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  URL.revokeObjectURL(url);
+  triggerBlobDownload(blob, `${baseName}.docx`);
+}
+
+export async function exportMergedDocumentsToWord(
+  docs: ParsedDocument[],
+  frameMarks: BlockFrameMark[],
+  inlineMarks: InlineTextMark[]
+): Promise<void> {
+  const docIds = new Set(docs.map((d) => d.id));
+  const res = await fetch('/api/documents/export-docx-merged', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      documents: docs.map((d) => ({
+        id: d.id,
+        fileName: d.fileName,
+        extension: d.extension,
+        wordCount: d.wordCount,
+        blocks: d.blocks,
+      })),
+      frameMarks: frameMarks.filter((f) => docIds.has(f.docId)),
+      inlineMarks: inlineMarks.filter((m) => docIds.has(m.docId)),
+    }),
+  });
+
+  if (!res.ok) {
+    const fallback = await parseJsonSafe<{ error?: string }>(
+      res,
+      'Không thể gộp tài liệu sang Word (.docx).'
+    );
+    throw new Error(fallback.error ?? 'Không thể gộp tài liệu sang Word (.docx).');
+  }
+
+  const blob = await res.blob();
+  triggerBlobDownload(blob, `Tong-hop-${docs.length}-tai-lieu.docx`);
 }
 
 export async function fetchAIProviders(): Promise<AIProviderStatus[]> {
@@ -161,17 +211,26 @@ export interface AIAnalyzeApiResponse {
   provider: AIProviderId;
 }
 
-export async function analyzeDocumentWithAI(payload: {
+export interface AIAnalyzeApiPayload {
   provider: AIProviderId;
   groundingMode: AIGroundingMode;
   action: AIActionType;
   question?: string;
   selectedText?: string;
+  history?: AIChatHistoryItem[];
   document: {
     fileName: string;
     blocks: Array<Pick<ParsedDocument['blocks'][number], 'id' | 'kind' | 'text' | 'rows'>>;
   };
-}): Promise<AIAnalyzeApiResponse> {
+  documents?: Array<{
+    fileName: string;
+    blocks: Array<Pick<ParsedDocument['blocks'][number], 'id' | 'kind' | 'text' | 'rows'>>;
+  }>;
+}
+
+export async function analyzeDocumentWithAI(
+  payload: AIAnalyzeApiPayload
+): Promise<AIAnalyzeApiResponse> {
   const res = await fetch('/api/ai/analyze', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -185,4 +244,89 @@ export async function analyzeDocumentWithAI(payload: {
     throw new Error(data.error ?? 'Không thể phân tích tài liệu bằng AI.');
   }
   return data;
+}
+
+export async function streamAnalyzeDocumentWithAI(
+  payload: AIAnalyzeApiPayload,
+  callbacks: {
+    onDelta: (chunk: string) => void;
+    onDone: (res: AIAnalyzeApiResponse) => void;
+    onError: (msg: string) => void;
+  },
+  signal?: AbortSignal
+): Promise<void> {
+  const res = await fetch('/api/ai/analyze-stream', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+    signal,
+  });
+
+  if (!res.ok || !res.body) {
+    const err = await parseJsonSafe<{ error?: string }>(
+      res,
+      'Không thể kết nối luồng trả lời AI.'
+    );
+    callbacks.onError(err.error ?? 'Không thể kết nối luồng trả lời AI.');
+    return;
+  }
+
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder('utf-8');
+  let buffer = '';
+  let currentEvent = 'message';
+  let finished = false;
+
+  const processLine = (rawLine: string) => {
+    const line = rawLine.trim();
+    if (!line) {
+      currentEvent = 'message';
+      return;
+    }
+    if (line.startsWith('event:')) {
+      currentEvent = line.slice(6).trim();
+      return;
+    }
+    if (line.startsWith('data:')) {
+      const jsonStr = line.slice(5).trim();
+      if (!jsonStr) return;
+      try {
+        const parsed = JSON.parse(jsonStr) as Record<string, unknown>;
+        if (currentEvent === 'delta' && typeof parsed.text === 'string') {
+          callbacks.onDelta(parsed.text);
+        } else if (currentEvent === 'done') {
+          finished = true;
+          callbacks.onDone(parsed as unknown as AIAnalyzeApiResponse);
+        } else if (currentEvent === 'error') {
+          finished = true;
+          callbacks.onError(
+            typeof parsed.error === 'string'
+              ? parsed.error
+              : 'Lỗi không xác định khi gọi AI.'
+          );
+        }
+      } catch {
+        // Ignore partial chunk
+      }
+    }
+  };
+
+  while (true) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    const lines = buffer.split(/\r?\n/);
+    buffer = lines.pop() ?? '';
+    for (const line of lines) {
+      processLine(line);
+    }
+  }
+
+  if (buffer.trim()) {
+    processLine(buffer);
+  }
+
+  if (!finished && !signal?.aborted) {
+    callbacks.onError('Luồng phản hồi từ AI kết thúc sớm bất thường.');
+  }
 }

@@ -1,12 +1,15 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   Bookmark,
+  Columns2,
   Eye,
   FileDown,
+  Files,
   FileText,
   Layers,
   MousePointer,
   PanelLeftOpen,
+  ScanText,
   Search,
   Sparkles,
   Square,
@@ -14,7 +17,10 @@ import {
   X,
 } from 'lucide-react';
 import { MARK_COLORS, MARK_COLOR_LIST } from '../constants/highlightCategories.ts';
-import { exportDocumentToWord } from '../services/documentApi.ts';
+import {
+  exportDocumentToWord,
+  exportMergedDocumentsToWord,
+} from '../services/documentApi.ts';
 import type {
   BlockFrameMark,
   DocumentBlock,
@@ -23,7 +29,7 @@ import type {
   MarkColor,
   ParsedDocument,
 } from '../types/document.ts';
-import type { ActiveToolMode } from '../store/useReaderStore.ts';
+import type { ActiveToolMode, RawPreviewInfo } from '../store/useReaderStore.ts';
 
 interface SelectionMiniBar {
   blockId: string;
@@ -80,6 +86,12 @@ interface ReadingCanvasProps {
   onUploadFiles: (files: File[]) => void;
   onQuickOpenSample: () => void;
   hasLibraryFiles: boolean;
+
+  rawPreview: RawPreviewInfo | null;
+  isSplitViewOpen: boolean;
+  onToggleSplitView: () => void;
+  isReOcrRunning: boolean;
+  onReOcrWithVision: () => void;
 }
 
 function escapeRegExp(str: string): string {
@@ -89,6 +101,32 @@ function escapeRegExp(str: string): string {
 function stripExtension(fileName: string): string {
   const idx = fileName.lastIndexOf('.');
   return idx > 0 ? fileName.slice(0, idx) : fileName;
+}
+
+function isRepeatingHeaderRow(
+  row: string[],
+  rowIdx: number,
+  allRows: string[][]
+): boolean {
+  if (rowIdx === 0) return true;
+  const nonEmpty = row.map((c) => (c ?? '').trim()).filter(Boolean);
+  if (nonEmpty.length < 3) return false;
+
+  const numberedHits = nonEmpty.filter((c) =>
+    /^(Câu|Bài|STT|Phần|Mục|Ý|Đề)\s*\d*\.?$/i.test(c)
+  ).length;
+  if (numberedHits / nonEmpty.length >= 0.6) return true;
+
+  const firstRow = (allRows[0] ?? []).map((c) => (c ?? '').trim()).filter(Boolean);
+  const firstPrefix = firstRow[0]?.match(/^([A-Za-zÀ-ỹĐđ]+)\s+\d+/)?.[1]?.toLowerCase();
+  if (firstPrefix) {
+    const prefixHits = nonEmpty.filter((c) =>
+      c.toLowerCase().startsWith(`${firstPrefix} `)
+    ).length;
+    if (prefixHits / nonEmpty.length >= 0.6) return true;
+  }
+
+  return false;
 }
 
 function renderFormattedText(
@@ -228,10 +266,16 @@ export function ReadingCanvas({
   onUploadFiles,
   onQuickOpenSample,
   hasLibraryFiles,
+  rawPreview,
+  isSplitViewOpen,
+  onToggleSplitView,
+  isReOcrRunning,
+  onReOcrWithVision,
 }: ReadingCanvasProps) {
   const [miniBar, setMiniBar] = useState<SelectionMiniBar | null>(null);
   const [isDragOver, setIsDragOver] = useState(false);
   const [isExportingWord, setIsExportingWord] = useState(false);
+  const [isExportingMerged, setIsExportingMerged] = useState(false);
   const [exportError, setExportError] = useState<string | null>(null);
   const viewportRef = useRef<HTMLDivElement | null>(null);
 
@@ -263,13 +307,28 @@ export function ReadingCanvas({
     setIsExportingWord(true);
     setExportError(null);
     try {
-      await exportDocumentToWord(activeDoc, frameMarks);
+      await exportDocumentToWord(activeDoc, frameMarks, inlineMarks);
     } catch (err) {
       setExportError(
         err instanceof Error ? err.message : 'Không thể chuyển sang file Word.'
       );
     } finally {
       setIsExportingWord(false);
+    }
+  };
+
+  const handleExportMergedWord = async () => {
+    if (openDocs.length < 2 || isExportingMerged) return;
+    setIsExportingMerged(true);
+    setExportError(null);
+    try {
+      await exportMergedDocumentsToWord(openDocs, frameMarks, inlineMarks);
+    } catch (err) {
+      setExportError(
+        err instanceof Error ? err.message : 'Không thể gộp các tài liệu sang Word.'
+      );
+    } finally {
+      setIsExportingMerged(false);
     }
   };
 
@@ -362,6 +421,245 @@ export function ReadingCanvas({
     : [];
 
   const fontSizePx = 16.5 + fontSizeStep * 1.5;
+  const showSplit = Boolean(activeDoc && rawPreview && isSplitViewOpen);
+
+  const paperElement = activeDoc ? (
+    <article
+      className={`clean-paper ${toolMode === 'frame-painter' ? 'is-frame-cursor' : ''}`}
+      style={{ fontSize: `${fontSizePx}px` }}
+    >
+      <header className="clean-doc-header">
+        <div className="clean-doc-header-top">
+          <div className="doc-badges-row">
+            <span className="doc-source-pill">
+              Chuẩn hóa Word · Nguồn {activeDoc.extension.replace('.', '').toUpperCase()}
+            </span>
+            {activeDoc.ocrUsed && (
+              <span className="ocr-badge">
+                <ScanText size={11} /> AI Vision OCR
+              </span>
+            )}
+          </div>
+          <div className="doc-paper-actions">
+            {rawPreview && (
+              <button
+                type="button"
+                className="reocr-btn"
+                onClick={onReOcrWithVision}
+                disabled={isReOcrRunning}
+                title="Dùng Gemini Vision đọc lại bảng biểu, ảnh scan & công thức toán/hóa"
+              >
+                {isReOcrRunning ? (
+                  <span className="btn-spinner is-rose" />
+                ) : (
+                  <ScanText size={13} />
+                )}
+                <span>{isReOcrRunning ? 'Đang OCR...' : 'Đọc lại AI Vision'}</span>
+              </button>
+            )}
+            <button
+              type="button"
+              className="paper-export-link"
+              onClick={() => void handleExportWord()}
+              disabled={isExportingWord}
+            >
+              <FileDown size={13} />
+              <span>{isExportingWord ? 'Đang chuyển...' : 'Tải bản Word (.docx)'}</span>
+            </button>
+          </div>
+        </div>
+        <h1 title={activeDoc.fileName}>{stripExtension(activeDoc.fileName)}</h1>
+        <div className="clean-doc-meta">
+          <span>{activeDoc.fileName}</span>
+          <span>•</span>
+          <span>{activeDoc.wordCount.toLocaleString('vi-VN')} từ</span>
+          <span>•</span>
+          <span>~{activeDoc.estimatedReadMinutes} phút đọc</span>
+        </div>
+      </header>
+
+      <div className="clean-doc-body">
+        {visibleBlocks.length === 0 ? (
+          <p className="empty-filter-text">
+            Không có nội dung khớp với bộ lọc hiện tại.
+          </p>
+        ) : (
+          visibleBlocks.map((blk) => {
+            if (blk.kind === 'page-break') {
+              return (
+                <div key={blk.id} className="clean-page-divider" aria-label={blk.text}>
+                  <span>{blk.text}</span>
+                </div>
+              );
+            }
+
+            const frame = docFrames.find((f) => f.blockId === blk.id);
+            const frameColor = frame ? MARK_COLORS[frame.color] : null;
+            const blockInlines = docInlines.filter((m) => m.blockId === blk.id);
+            const isFocused = activeBlockId === blk.id;
+            const hasSubtleAutoHint = showAutoHints && blk.autoCategory !== undefined && !frame;
+
+            if (blk.kind === 'sheet-header') {
+              return (
+                <div
+                  key={blk.id}
+                  id={`doc-block-${blk.id}`}
+                  className="clean-sheet-heading"
+                >
+                  {blk.text}
+                </div>
+              );
+            }
+
+            if (blk.kind === 'heading') {
+              const Tag = blk.level === 1 ? 'h2' : blk.level === 2 ? 'h3' : 'h4';
+              return (
+                <Tag
+                  key={blk.id}
+                  id={`doc-block-${blk.id}`}
+                  data-block-id={blk.id}
+                  className={`clean-heading lvl-${blk.level ?? 2} ${isFocused ? 'is-target' : ''}`}
+                >
+                  {renderFormattedText(
+                    blk.text,
+                    searchQuery,
+                    blockInlines,
+                    onRemoveInlineMark
+                  )}
+                </Tag>
+              );
+            }
+
+            const frameStyle = frameColor
+              ? {
+                  backgroundColor: frameColor.frameBg,
+                  borderColor: frameColor.frameBorder,
+                }
+              : undefined;
+
+            if (blk.kind === 'table' && blk.rows) {
+              const rows = blk.rows;
+              const colCount = Math.max(1, ...rows.map((r) => r.length));
+              const maxCellLen = rows.reduce(
+                (max, row) => Math.max(max, ...row.map((c) => (c ?? '').trim().length)),
+                0
+              );
+              const isCompactGrid = colCount >= 4 && maxCellLen <= 16;
+
+              return (
+                <div
+                  key={blk.id}
+                  id={`doc-block-${blk.id}`}
+                  data-block-id={blk.id}
+                  className={`clean-block clean-table-block ${frame ? 'is-framed' : ''} ${
+                    hasSubtleAutoHint ? 'has-auto-hint' : ''
+                  } ${isFocused ? 'is-target' : ''}`}
+                  style={frameStyle}
+                  onClick={() => {
+                    if (toolMode === 'frame-painter') {
+                      onToggleFrameMark(activeDoc.id, blk.id);
+                    }
+                  }}
+                >
+                  <button
+                    type="button"
+                    className={`gutter-frame-btn ${frame ? 'is-active' : ''}`}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onToggleFrameMark(activeDoc.id, blk.id);
+                    }}
+                    title={frame ? 'Bỏ đóng khung bảng này' : 'Đóng khung highlight bảng này'}
+                  >
+                    <Square size={13} />
+                  </button>
+
+                  <div className="clean-table-scroll">
+                    <table className={`clean-table ${isCompactGrid ? 'is-compact-grid' : ''}`}>
+                      <tbody>
+                        {rows.map((row, rIdx) => {
+                          const padded = Array.from(
+                            { length: colCount },
+                            (_, cIdx) => row[cIdx] ?? ''
+                          );
+                          const isHeader = isRepeatingHeaderRow(padded, rIdx, rows);
+                          return (
+                            <tr key={rIdx} className={isHeader ? 'is-header-row' : ''}>
+                              {padded.map((cell, cIdx) => (
+                                <td key={cIdx}>
+                                  {renderFormattedText(
+                                    cell,
+                                    searchQuery,
+                                    blockInlines,
+                                    onRemoveInlineMark
+                                  )}
+                                </td>
+                              ))}
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              );
+            }
+
+            if (blk.kind === 'code') {
+              return (
+                <pre
+                  key={blk.id}
+                  id={`doc-block-${blk.id}`}
+                  data-block-id={blk.id}
+                  className="clean-code"
+                >
+                  {blk.text}
+                </pre>
+              );
+            }
+
+            return (
+              <div
+                key={blk.id}
+                id={`doc-block-${blk.id}`}
+                data-block-id={blk.id}
+                className={`clean-block ${frame ? 'is-framed' : ''} ${
+                  hasSubtleAutoHint ? 'has-auto-hint' : ''
+                } ${isFocused ? 'is-target' : ''}`}
+                style={frameStyle}
+                onClick={() => {
+                  if (toolMode === 'frame-painter') {
+                    onToggleFrameMark(activeDoc.id, blk.id);
+                  }
+                }}
+              >
+                <button
+                  type="button"
+                  className={`gutter-frame-btn ${frame ? 'is-active' : ''}`}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onToggleFrameMark(activeDoc.id, blk.id);
+                  }}
+                  title={frame ? 'Bỏ khung đoạn này' : 'Đóng khung đoạn này'}
+                >
+                  <Square size={13} />
+                </button>
+
+                <p className="clean-paragraph">
+                  {blk.kind === 'list-item' && <span className="clean-bullet">•</span>}
+                  {renderFormattedText(
+                    blk.text,
+                    searchQuery,
+                    blockInlines,
+                    onRemoveInlineMark
+                  )}
+                </p>
+              </div>
+            );
+          })
+        )}
+      </div>
+    </article>
+  ) : null;
 
   return (
     <main
@@ -432,7 +730,7 @@ export function ReadingCanvas({
                 className="export-word-btn"
                 onClick={() => void handleExportWord()}
                 disabled={isExportingWord}
-                title="Chuyển toàn bộ tài liệu hiện tại sang file Word (.docx) chuẩn đẹp"
+                title="Chuyển tài liệu hiện tại sang file Word (.docx) giữ nguyên highlight & ghi chú"
               >
                 {isExportingWord ? (
                   <span className="btn-spinner" />
@@ -441,6 +739,27 @@ export function ReadingCanvas({
                 )}
                 <span>{isExportingWord ? 'Đang xuất...' : 'Tải Word (.docx)'}</span>
               </button>
+
+              {openDocs.length > 1 && (
+                <button
+                  type="button"
+                  className="merge-word-btn"
+                  onClick={() => void handleExportMergedWord()}
+                  disabled={isExportingMerged}
+                  title={`Gộp tất cả ${openDocs.length} tài liệu đang mở thành một file Word (.docx)`}
+                >
+                  {isExportingMerged ? (
+                    <span className="btn-spinner is-rose" />
+                  ) : (
+                    <Files size={13} />
+                  )}
+                  <span>
+                    {isExportingMerged
+                      ? 'Đang gộp...'
+                      : `Gộp ${openDocs.length} file → Word`}
+                  </span>
+                </button>
+              )}
 
               <button
                 type="button"
@@ -466,7 +785,7 @@ export function ReadingCanvas({
         </div>
       </header>
 
-      {/* Row 2: Contextual Reading & Annotation Ribbon (only when a document is open) */}
+      {/* Row 2: Contextual Reading & Annotation Ribbon */}
       {activeDoc && (
         <div className="reading-ribbon" role="toolbar" aria-label="Công cụ đọc và đánh dấu">
           <div className="ribbon-group">
@@ -503,6 +822,18 @@ export function ReadingCanvas({
                 />
               ))}
             </div>
+
+            {rawPreview && (
+              <button
+                type="button"
+                className={`pill-toggle is-compact ${isSplitViewOpen ? 'is-on' : ''}`}
+                onClick={onToggleSplitView}
+                title="Xem bản gốc PDF/Ảnh song song với bản chuẩn hóa Word"
+              >
+                <Columns2 size={13} />
+                <span>Xem bản gốc</span>
+              </button>
+            )}
           </div>
 
           <div className="ribbon-group ribbon-group-right">
@@ -648,23 +979,27 @@ export function ReadingCanvas({
               setMiniBar(null);
               onAskAiAboutSelection(selected);
             }}
-            title="Hỏi Gemini giải thích đoạn chữ này"
+            title="Hỏi AI giải thích đoạn chữ này"
           >
-            <Sparkles size={13} /> Hỏi Gemini
+            <Sparkles size={13} /> Hỏi AI
           </button>
         </div>
       )}
 
-      {/* Reading Viewport */}
+      {/* Reading Viewport (normal or Split View) */}
       <div
-        className="clean-viewport"
+        className={`clean-viewport ${showSplit ? 'is-split-mode' : ''}`}
         ref={viewportRef}
         onMouseUp={handleMouseUpOnDocument}
       >
-        {isParsingDoc && (
+        {(isParsingDoc || isReOcrRunning) && (
           <div className="simple-status-box">
             <div className="simple-spinner" />
-            <span>Đang chuẩn hóa bố cục tài liệu sang dạng Word...</span>
+            <span>
+              {isReOcrRunning
+                ? 'Đang chạy AI Vision OCR đọc bảng biểu & công thức...'
+                : 'Đang chuẩn hóa bố cục tài liệu sang dạng Word...'}
+            </span>
           </div>
         )}
 
@@ -678,15 +1013,16 @@ export function ReadingCanvas({
             </div>
             <h1 className="empty-title">Đọc mượt &amp; chuyển mọi tài liệu sang Word</h1>
             <p className="empty-lead">
-              Kéo thả hoặc chọn file bất kỳ — hệ thống tự động dựng lại bảng biểu, tiêu đề, ngắt trang thành tờ giấy đọc gọn gàng và cho phép xuất sang <strong>.docx</strong> chỉ với một chạm.
+              Kéo thả hoặc chọn file bất kỳ kể cả <strong>PDF scan &amp; ảnh chụp</strong> — hệ thống tự dựng lại bảng biểu, công thức, ngắt trang thành tờ giấy đọc gọn gàng và xuất sang <strong>.docx</strong> giữ nguyên highlight.
             </p>
             <div className="empty-format-list" aria-label="Định dạng hỗ trợ">
               <span>.pdf</span>
+              <span>.png</span>
+              <span>.jpg</span>
               <span>.docx</span>
               <span>.doc</span>
               <span>.xlsx</span>
               <span>.xls</span>
-              <span>.csv</span>
               <span>.md</span>
               <span>.txt</span>
             </div>
@@ -697,7 +1033,7 @@ export function ReadingCanvas({
                 <input
                   type="file"
                   multiple
-                  accept=".doc,.docx,.xls,.xlsx,.csv,.pdf,.txt,.md,.rtf,.html,.json"
+                  accept=".doc,.docx,.xls,.xlsx,.csv,.pdf,.png,.jpg,.jpeg,.webp,.txt,.md,.rtf,.html,.json"
                   onChange={(e) => {
                     const files = Array.from(e.target.files ?? []);
                     if (files.length > 0) onUploadFiles(files);
@@ -719,225 +1055,54 @@ export function ReadingCanvas({
             <div className="empty-feature-grid">
               <div className="empty-feature-item">
                 <Layers size={15} />
-                <span>Chuẩn hóa bố cục &amp; bảng biểu</span>
+                <span>Chuẩn hóa bảng biểu &amp; AI Vision OCR</span>
               </div>
               <div className="empty-feature-item">
                 <FileDown size={15} />
-                <span>Xuất file Word (.docx) 1 chạm</span>
+                <span>Xuất &amp; gộp Word (.docx) giữ highlight</span>
               </div>
               <div className="empty-feature-item">
                 <Sparkles size={15} />
-                <span>Gemini nội bộ &amp; nguồn uy tín</span>
+                <span>AI streaming, nhớ ngữ cảnh &amp; nhiều file</span>
               </div>
             </div>
           </div>
         )}
 
-        {activeDoc && (
-          <article
-            className={`clean-paper ${toolMode === 'frame-painter' ? 'is-frame-cursor' : ''}`}
-            style={{ fontSize: `${fontSizePx}px` }}
-          >
-            <header className="clean-doc-header">
-              <div className="clean-doc-header-top">
-                <span className="doc-source-pill">
-                  Chuẩn hóa Word · Nguồn {activeDoc.extension.replace('.', '').toUpperCase()}
-                </span>
+        {activeDoc && !showSplit && paperElement}
+
+        {activeDoc && showSplit && rawPreview && (
+          <div className="split-reading-grid">
+            <section className="original-preview-pane" aria-label="Bản gốc tài liệu">
+              <div className="preview-pane-header">
+                <span>Bản gốc · {rawPreview.fileName}</span>
                 <button
                   type="button"
-                  className="paper-export-link"
-                  onClick={() => void handleExportWord()}
-                  disabled={isExportingWord}
+                  className="icon-btn-sm"
+                  onClick={onToggleSplitView}
+                  title="Đóng chế độ song song"
                 >
-                  <FileDown size={13} />
-                  <span>{isExportingWord ? 'Đang chuyển...' : 'Chuyển & tải Word (.docx)'}</span>
+                  <X size={14} />
                 </button>
               </div>
-              <h1 title={activeDoc.fileName}>{stripExtension(activeDoc.fileName)}</h1>
-              <div className="clean-doc-meta">
-                <span>{activeDoc.fileName}</span>
-                <span>•</span>
-                <span>{activeDoc.wordCount.toLocaleString('vi-VN')} từ</span>
-                <span>•</span>
-                <span>~{activeDoc.estimatedReadMinutes} phút đọc</span>
+              <div className="preview-pane-body">
+                {rawPreview.mimeType === 'application/pdf' ? (
+                  <iframe
+                    src={rawPreview.url}
+                    title={rawPreview.fileName}
+                    className="preview-pdf-frame"
+                  />
+                ) : (
+                  <img
+                    src={rawPreview.url}
+                    alt={rawPreview.fileName}
+                    className="preview-image"
+                  />
+                )}
               </div>
-            </header>
-
-            <div className="clean-doc-body">
-              {visibleBlocks.length === 0 ? (
-                <p className="empty-filter-text">
-                  Không có nội dung khớp với bộ lọc hiện tại.
-                </p>
-              ) : (
-                visibleBlocks.map((blk) => {
-                  if (blk.kind === 'page-break') {
-                    return (
-                      <div key={blk.id} className="clean-page-divider" aria-label={blk.text}>
-                        <span>{blk.text}</span>
-                      </div>
-                    );
-                  }
-
-                  const frame = docFrames.find((f) => f.blockId === blk.id);
-                  const frameColor = frame ? MARK_COLORS[frame.color] : null;
-                  const blockInlines = docInlines.filter((m) => m.blockId === blk.id);
-                  const isFocused = activeBlockId === blk.id;
-                  const hasSubtleAutoHint = showAutoHints && blk.autoCategory !== undefined && !frame;
-
-                  if (blk.kind === 'sheet-header') {
-                    return (
-                      <div
-                        key={blk.id}
-                        id={`doc-block-${blk.id}`}
-                        className="clean-sheet-heading"
-                      >
-                        {blk.text}
-                      </div>
-                    );
-                  }
-
-                  if (blk.kind === 'heading') {
-                    const Tag = blk.level === 1 ? 'h2' : blk.level === 2 ? 'h3' : 'h4';
-                    return (
-                      <Tag
-                        key={blk.id}
-                        id={`doc-block-${blk.id}`}
-                        data-block-id={blk.id}
-                        className={`clean-heading lvl-${blk.level ?? 2} ${isFocused ? 'is-target' : ''}`}
-                      >
-                        {renderFormattedText(
-                          blk.text,
-                          searchQuery,
-                          blockInlines,
-                          onRemoveInlineMark
-                        )}
-                      </Tag>
-                    );
-                  }
-
-                  const frameStyle = frameColor
-                    ? {
-                        backgroundColor: frameColor.frameBg,
-                        borderColor: frameColor.frameBorder,
-                      }
-                    : undefined;
-
-                  if (blk.kind === 'table' && blk.rows) {
-                    const colCount = Math.max(1, ...blk.rows.map((r) => r.length));
-                    const maxCellLen = blk.rows.reduce(
-                      (max, row) => Math.max(max, ...row.map((c) => (c ?? '').trim().length)),
-                      0
-                    );
-                    const isCompactGrid = colCount >= 4 && maxCellLen <= 16;
-
-                    return (
-                      <div
-                        key={blk.id}
-                        id={`doc-block-${blk.id}`}
-                        data-block-id={blk.id}
-                        className={`clean-block clean-table-block ${frame ? 'is-framed' : ''} ${
-                          hasSubtleAutoHint ? 'has-auto-hint' : ''
-                        } ${isFocused ? 'is-target' : ''}`}
-                        style={frameStyle}
-                        onClick={() => {
-                          if (toolMode === 'frame-painter') {
-                            onToggleFrameMark(activeDoc.id, blk.id);
-                          }
-                        }}
-                      >
-                        <button
-                          type="button"
-                          className={`gutter-frame-btn ${frame ? 'is-active' : ''}`}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            onToggleFrameMark(activeDoc.id, blk.id);
-                          }}
-                          title={frame ? 'Bỏ đóng khung bảng này' : 'Đóng khung highlight bảng này'}
-                        >
-                          <Square size={13} />
-                        </button>
-
-                        <div className="clean-table-scroll">
-                          <table className={`clean-table ${isCompactGrid ? 'is-compact-grid' : ''}`}>
-                            <tbody>
-                              {blk.rows.map((row, rIdx) => (
-                                <tr key={rIdx} className={rIdx === 0 ? 'is-header-row' : ''}>
-                                  {Array.from({ length: colCount }, (_, cIdx) => row[cIdx] ?? '').map(
-                                    (cell, cIdx) => (
-                                      <td key={cIdx}>
-                                        {renderFormattedText(
-                                          cell,
-                                          searchQuery,
-                                          blockInlines,
-                                          onRemoveInlineMark
-                                        )}
-                                      </td>
-                                    )
-                                  )}
-                                </tr>
-                              ))}
-                            </tbody>
-                          </table>
-                        </div>
-                      </div>
-                    );
-                  }
-
-                  if (blk.kind === 'code') {
-                    return (
-                      <pre
-                        key={blk.id}
-                        id={`doc-block-${blk.id}`}
-                        data-block-id={blk.id}
-                        className="clean-code"
-                      >
-                        {blk.text}
-                      </pre>
-                    );
-                  }
-
-                  return (
-                    <div
-                      key={blk.id}
-                      id={`doc-block-${blk.id}`}
-                      data-block-id={blk.id}
-                      className={`clean-block ${frame ? 'is-framed' : ''} ${
-                        hasSubtleAutoHint ? 'has-auto-hint' : ''
-                      } ${isFocused ? 'is-target' : ''}`}
-                      style={frameStyle}
-                      onClick={() => {
-                        if (toolMode === 'frame-painter') {
-                          onToggleFrameMark(activeDoc.id, blk.id);
-                        }
-                      }}
-                    >
-                      <button
-                        type="button"
-                        className={`gutter-frame-btn ${frame ? 'is-active' : ''}`}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          onToggleFrameMark(activeDoc.id, blk.id);
-                        }}
-                        title={frame ? 'Bỏ khung đoạn này' : 'Đóng khung đoạn này'}
-                      >
-                        <Square size={13} />
-                      </button>
-
-                      <p className="clean-paragraph">
-                        {blk.kind === 'list-item' && <span className="clean-bullet">•</span>}
-                        {renderFormattedText(
-                          blk.text,
-                          searchQuery,
-                          blockInlines,
-                          onRemoveInlineMark
-                        )}
-                      </p>
-                    </div>
-                  );
-                })
-              )}
-            </div>
-          </article>
+            </section>
+            <section className="split-paper-pane">{paperElement}</section>
+          </div>
         )}
       </div>
     </main>

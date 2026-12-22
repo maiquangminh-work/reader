@@ -18,6 +18,7 @@ import {
 import type {
   BlockFrameMark,
   DocumentBlock,
+  InlineTextMark,
   MarkColor,
   ParsedDocument,
 } from '../../src/types/document.ts';
@@ -27,6 +28,13 @@ const FRAME_FILL_HEX: Record<MarkColor, { bg: string; border: string }> = {
   green: { bg: 'F0FDF6', border: '22A861' },
   blue: { bg: 'F0F7FF', border: '3B82F6' },
   pink: { bg: 'FFF1F6', border: 'D14D79' },
+};
+
+const INLINE_FILL_HEX: Record<MarkColor, string> = {
+  yellow: 'FEF08A',
+  green: 'BBF7D0',
+  blue: 'BFDBFE',
+  pink: 'FBCFE8',
 };
 
 const DEFAULT_FONT = 'Calibri';
@@ -41,7 +49,125 @@ function stripExtension(fileName: string): string {
   return idx > 0 ? fileName.slice(0, idx) : fileName;
 }
 
-function buildTableElement(block: DocumentBlock): Table {
+function escapeRegExp(str: string): string {
+  return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+export function isRepeatingTableHeaderRow(
+  row: string[],
+  rowIdx: number,
+  allRows: string[][]
+): boolean {
+  if (rowIdx === 0) return true;
+  const nonEmpty = row.map((c) => (c ?? '').trim()).filter(Boolean);
+  if (nonEmpty.length < 3) return false;
+
+  // Check if >= 60% of cells match numbered header tokens like "Câu 11", "Bài 2", "STT", "Mục 3"
+  const numberedHeaderHits = nonEmpty.filter((c) =>
+    /^(Câu|Bài|STT|Phần|Mục|Ý|Đề)\s*\d*\.?$/i.test(c)
+  ).length;
+  if (numberedHeaderHits / nonEmpty.length >= 0.6) {
+    return true;
+  }
+
+  // Or match prefix pattern of row 0 (e.g. row 0 starts with "Câu " across cells)
+  const firstRow = (allRows[0] ?? []).map((c) => (c ?? '').trim()).filter(Boolean);
+  const firstPrefix = firstRow[0]?.match(/^([A-Za-zÀ-ỹĐđ]+)\s+\d+/)?.[1]?.toLowerCase();
+  if (firstPrefix) {
+    const prefixHits = nonEmpty.filter((c) =>
+      c.toLowerCase().startsWith(`${firstPrefix} `)
+    ).length;
+    if (prefixHits / nonEmpty.length >= 0.6) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
+function buildStyledTextRuns(
+  text: string,
+  blockInlines: InlineTextMark[],
+  baseOpts: {
+    font?: string;
+    size?: number;
+    bold?: boolean;
+    italics?: boolean;
+    color?: string;
+  }
+): TextRun[] {
+  const font = baseOpts.font ?? DEFAULT_FONT;
+  const size = baseOpts.size ?? 22;
+  const color = baseOpts.color ?? INK_PRIMARY;
+
+  const validMarks = blockInlines
+    .filter((m) => m.text.trim().length > 0)
+    .sort((a, b) => b.text.trim().length - a.text.trim().length);
+
+  if (validMarks.length === 0 || !text) {
+    return [
+      new TextRun({
+        text,
+        font,
+        size,
+        bold: baseOpts.bold,
+        italics: baseOpts.italics,
+        color,
+      }),
+    ];
+  }
+
+  const pattern = validMarks.map((m) => escapeRegExp(m.text.trim())).join('|');
+  const regex = new RegExp(`(${pattern})`, 'gi');
+  const parts = text.split(regex);
+
+  const runs: TextRun[] = [];
+  for (const part of parts) {
+    if (!part) continue;
+    const lower = part.toLowerCase();
+    const hit = validMarks.find((m) => m.text.trim().toLowerCase() === lower);
+    if (!hit) {
+      runs.push(
+        new TextRun({
+          text: part,
+          font,
+          size,
+          bold: baseOpts.bold,
+          italics: baseOpts.italics,
+          color,
+        })
+      );
+      continue;
+    }
+
+    const isBold =
+      baseOpts.bold || hit.style === 'bold' || hit.style === 'bold-highlight';
+    const hasHighlight =
+      hit.style === 'highlight' || hit.style === 'bold-highlight';
+    const fillHex = INLINE_FILL_HEX[hit.color] ?? INLINE_FILL_HEX.yellow;
+
+    runs.push(
+      new TextRun({
+        text: part,
+        font,
+        size,
+        bold: isBold,
+        italics: baseOpts.italics,
+        color,
+        shading: hasHighlight
+          ? { type: ShadingType.CLEAR, color: 'auto', fill: fillHex }
+          : undefined,
+      })
+    );
+  }
+
+  return runs;
+}
+
+function buildTableElement(
+  block: DocumentBlock,
+  blockInlines: InlineTextMark[]
+): Table {
   const rows = block.rows ?? [];
   const colCount = Math.max(1, ...rows.map((r) => r.length));
   const maxCellLen = rows.reduce(
@@ -63,9 +189,9 @@ function buildTableElement(block: DocumentBlock): Table {
     width: { size: 100, type: WidthType.PERCENTAGE },
     rows: rows.map((row, rIdx) => {
       const padded = Array.from({ length: colCount }, (_, cIdx) => row[cIdx] ?? '');
-      const isHeader = rIdx === 0;
+      const isHeader = isRepeatingTableHeaderRow(padded, rIdx, rows);
       return new TableRow({
-        tableHeader: isHeader,
+        tableHeader: rIdx === 0,
         children: padded.map(
           (cellText) =>
             new TableCell({
@@ -77,22 +203,18 @@ function buildTableElement(block: DocumentBlock): Table {
               margins: {
                 top: 100,
                 bottom: 100,
-                left: 120,
-                right: 120,
+                left: 110,
+                right: 110,
               },
               children: [
                 new Paragraph({
                   alignment: isCompactGrid ? AlignmentType.CENTER : AlignmentType.LEFT,
                   spacing: { before: 0, after: 0, line: 276 },
-                  children: [
-                    new TextRun({
-                      text: cellText,
-                      font: DEFAULT_FONT,
-                      size: isCompactGrid ? 20 : 21,
-                      bold: isHeader,
-                      color: INK_PRIMARY,
-                    }),
-                  ],
+                  children: buildStyledTextRuns(cellText, blockInlines, {
+                    size: isCompactGrid ? 20 : 21,
+                    bold: isHeader || (isCompactGrid && !isHeader),
+                    color: isCompactGrid && !isHeader ? ROSE_ACCENT : INK_PRIMARY,
+                  }),
                 }),
               ],
             })
@@ -102,14 +224,24 @@ function buildTableElement(block: DocumentBlock): Table {
   });
 }
 
-export async function buildDocxBuffer(
-  doc: Pick<ParsedDocument, 'fileName' | 'extension' | 'wordCount' | 'blocks'>,
-  frameMarks: BlockFrameMark[] = []
-): Promise<Buffer> {
+function buildDocumentChildren(
+  doc: Pick<ParsedDocument, 'id' | 'fileName' | 'extension' | 'wordCount' | 'blocks'>,
+  frameMarks: BlockFrameMark[],
+  inlineMarks: InlineTextMark[]
+): Array<Paragraph | Table> {
   const frameByBlock = new Map<string, BlockFrameMark>();
   for (const fm of frameMarks) {
-    if (fm.blockId && !frameByBlock.has(fm.blockId)) {
+    if (fm.blockId && (!fm.docId || fm.docId === doc.id) && !frameByBlock.has(fm.blockId)) {
       frameByBlock.set(fm.blockId, fm);
+    }
+  }
+
+  const inlinesByBlock = new Map<string, InlineTextMark[]>();
+  for (const im of inlineMarks) {
+    if (im.blockId && (!im.docId || im.docId === doc.id)) {
+      const list = inlinesByBlock.get(im.blockId) ?? [];
+      list.push(im);
+      inlinesByBlock.set(im.blockId, list);
     }
   }
 
@@ -157,6 +289,7 @@ export async function buildDocxBuffer(
   for (const blk of doc.blocks) {
     const frame = frameByBlock.get(blk.id);
     const frameStyle = frame ? FRAME_FILL_HEX[frame.color] ?? FRAME_FILL_HEX.yellow : undefined;
+    const blockInlines = inlinesByBlock.get(blk.id) ?? [];
 
     if (blk.kind === 'page-break') {
       children.push(
@@ -202,22 +335,18 @@ export async function buildDocxBuffer(
         new Paragraph({
           heading: headingLevel,
           spacing: { before: level === 1 ? 280 : 200, after: 100 },
-          children: [
-            new TextRun({
-              text: blk.text,
-              font: DEFAULT_FONT,
-              size: fontSize,
-              bold: true,
-              color: level === 1 ? ROSE_ACCENT : INK_PRIMARY,
-            }),
-          ],
+          children: buildStyledTextRuns(blk.text, blockInlines, {
+            size: fontSize,
+            bold: true,
+            color: level === 1 ? ROSE_ACCENT : INK_PRIMARY,
+          }),
         })
       );
       continue;
     }
 
     if (blk.kind === 'table' && blk.rows && blk.rows.length > 0) {
-      children.push(buildTableElement(blk));
+      children.push(buildTableElement(blk, blockInlines));
       children.push(
         new Paragraph({
           spacing: { before: 0, after: 140 },
@@ -276,14 +405,10 @@ export async function buildDocxBuffer(
           shading: frameStyle
             ? { type: ShadingType.CLEAR, color: 'auto', fill: frameStyle.bg }
             : undefined,
-          children: [
-            new TextRun({
-              text: blk.text,
-              font: DEFAULT_FONT,
-              size: 22,
-              color: INK_PRIMARY,
-            }),
-          ],
+          children: buildStyledTextRuns(blk.text, blockInlines, {
+            size: 22,
+            color: INK_PRIMARY,
+          }),
         })
       );
       if (frame?.note) {
@@ -306,7 +431,6 @@ export async function buildDocxBuffer(
       continue;
     }
 
-    // Standard paragraph
     children.push(
       new Paragraph({
         spacing: { before: 60, after: 110, line: 320 },
@@ -323,14 +447,10 @@ export async function buildDocxBuffer(
               },
             }
           : undefined,
-        children: [
-          new TextRun({
-            text: blk.text,
-            font: DEFAULT_FONT,
-            size: 22,
-            color: INK_PRIMARY,
-          }),
-        ],
+        children: buildStyledTextRuns(blk.text, blockInlines, {
+          size: 22,
+          color: INK_PRIMARY,
+        }),
       })
     );
 
@@ -353,7 +473,11 @@ export async function buildDocxBuffer(
     }
   }
 
-  const wordDoc = new Document({
+  return children;
+}
+
+function wrapA4WordDocument(children: Array<Paragraph | Table>): Document {
+  return new Document({
     styles: {
       default: {
         document: {
@@ -400,6 +524,82 @@ export async function buildDocxBuffer(
       },
     ],
   });
+}
 
-  return Packer.toBuffer(wordDoc);
+export async function buildDocxBuffer(
+  doc: Pick<ParsedDocument, 'id' | 'fileName' | 'extension' | 'wordCount' | 'blocks'>,
+  frameMarks: BlockFrameMark[] = [],
+  inlineMarks: InlineTextMark[] = []
+): Promise<Buffer> {
+  const children = buildDocumentChildren(doc, frameMarks, inlineMarks);
+  return Packer.toBuffer(wrapA4WordDocument(children));
+}
+
+export async function buildMergedDocxBuffer(
+  docs: Array<Pick<ParsedDocument, 'id' | 'fileName' | 'extension' | 'wordCount' | 'blocks'>>,
+  frameMarks: BlockFrameMark[] = [],
+  inlineMarks: InlineTextMark[] = []
+): Promise<Buffer> {
+  const allChildren: Array<Paragraph | Table> = [
+    new Paragraph({
+      heading: HeadingLevel.TITLE,
+      spacing: { before: 0, after: 100 },
+      border: {
+        bottom: { style: BorderStyle.SINGLE, size: 14, color: ROSE_ACCENT, space: 6 },
+      },
+      children: [
+        new TextRun({
+          text: `TỔNG HỢP ${docs.length} TÀI LIỆU`,
+          font: DEFAULT_FONT,
+          size: 38,
+          bold: true,
+          color: INK_PRIMARY,
+        }),
+      ],
+    }),
+    new Paragraph({
+      spacing: { before: 40, after: 200 },
+      children: [
+        new TextRun({
+          text: 'Hợp nhất & chuẩn hóa sang Word (.docx) bởi DocLens',
+          font: DEFAULT_FONT,
+          size: 19,
+          italics: true,
+          color: INK_MUTED,
+        }),
+      ],
+    }),
+    ...docs.map(
+      (d, idx) =>
+        new Paragraph({
+          bullet: { level: 0 },
+          spacing: { before: 30, after: 50 },
+          children: [
+            new TextRun({
+              text: `${idx + 1}. ${d.fileName}`,
+              font: DEFAULT_FONT,
+              size: 22,
+              bold: true,
+              color: INK_PRIMARY,
+            }),
+            new TextRun({
+              text: `  (${d.wordCount.toLocaleString('vi-VN')} từ)`,
+              font: DEFAULT_FONT,
+              size: 19,
+              color: INK_MUTED,
+            }),
+          ],
+        })
+    ),
+    new Paragraph({ children: [new PageBreak()] }),
+  ];
+
+  docs.forEach((doc, idx) => {
+    if (idx > 0) {
+      allChildren.push(new Paragraph({ children: [new PageBreak()] }));
+    }
+    allChildren.push(...buildDocumentChildren(doc, frameMarks, inlineMarks));
+  });
+
+  return Packer.toBuffer(wrapA4WordDocument(allChildren));
 }

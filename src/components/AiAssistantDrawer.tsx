@@ -2,6 +2,7 @@ import { Fragment, useCallback, useEffect, useRef, useState, type ReactNode } fr
 import { marked, type Token, type Tokens } from 'marked';
 import {
   ExternalLink,
+  Files,
   FileText,
   Frame,
   Globe,
@@ -9,15 +10,18 @@ import {
   RefreshCw,
   Send,
   Sparkles,
+  Square,
   Trash2,
   X,
 } from 'lucide-react';
 import {
   analyzeDocumentWithAI,
   fetchAIProviders,
+  streamAnalyzeDocumentWithAI,
 } from '../services/documentApi.ts';
 import type {
   AIActionType,
+  AIChatHistoryItem,
   AIGroundingMode,
   AIMessage,
   AIProviderId,
@@ -25,6 +29,7 @@ import type {
   MarkColor,
   ParsedDocument,
 } from '../types/document.ts';
+import type { AIMultiDocScope } from '../store/useReaderStore.ts';
 
 const FALLBACK_PROVIDERS: AIProviderStatus[] = [
   {
@@ -131,13 +136,25 @@ const FALLBACK_PROVIDERS: AIProviderStatus[] = [
 
 interface AiAssistantDrawerProps {
   activeDoc: ParsedDocument | null;
+  openDocs: ParsedDocument[];
   provider: AIProviderId;
   groundingMode: AIGroundingMode;
+  multiDocScope: AIMultiDocScope;
   activeColor: MarkColor;
   pendingSelection: string | null;
+  messagesByDoc: Record<string, AIMessage[]>;
   onClearPendingSelection: () => void;
   onProviderChange: (provider: AIProviderId) => void;
   onGroundingModeChange: (mode: AIGroundingMode) => void;
+  onMultiDocScopeChange: (scope: AIMultiDocScope) => void;
+  onAppendMessage: (docId: string, msg: AIMessage) => void;
+  onUpdateMessage: (
+    docId: string,
+    msgId: string,
+    updater: (prev: AIMessage) => AIMessage,
+    persistNow?: boolean
+  ) => void;
+  onClearMessages: (docId: string) => void;
   onApplyAiFrames: (
     docId: string,
     frames: Array<{ blockId: string; note?: string }>,
@@ -297,13 +314,20 @@ function formatHostname(uri: string): string {
 
 export function AiAssistantDrawer({
   activeDoc,
+  openDocs,
   provider,
   groundingMode,
+  multiDocScope,
   activeColor,
   pendingSelection,
+  messagesByDoc,
   onClearPendingSelection,
   onProviderChange,
   onGroundingModeChange,
+  onMultiDocScopeChange,
+  onAppendMessage,
+  onUpdateMessage,
+  onClearMessages,
   onApplyAiFrames,
   onJumpToBlock,
   onClose,
@@ -312,8 +336,8 @@ export function AiAssistantDrawer({
   const [isLoading, setIsLoading] = useState(false);
   const [isCheckingEnv, setIsCheckingEnv] = useState(false);
   const [providers, setProviders] = useState<AIProviderStatus[]>(FALLBACK_PROVIDERS);
-  const [messagesByDoc, setMessagesByDoc] = useState<Record<string, AIMessage[]>>({});
   const scrollEndRef = useRef<HTMLDivElement | null>(null);
+  const abortRef = useRef<AbortController | null>(null);
 
   const messages = activeDoc ? messagesByDoc[activeDoc.id] ?? [] : [];
   const configuredProviders = providers.filter((p) => p.configured);
@@ -353,12 +377,21 @@ export function AiAssistantDrawer({
     scrollEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages.length, isLoading]);
 
-  const appendMessage = (docId: string, msg: AIMessage) => {
-    setMessagesByDoc((prev) => ({
-      ...prev,
-      [docId]: [...(prev[docId] ?? []), msg],
-    }));
+  const handleStopStream = () => {
+    abortRef.current?.abort();
+    abortRef.current = null;
+    setIsLoading(false);
   };
+
+  const buildDocPayload = (doc: ParsedDocument) => ({
+    fileName: doc.fileName,
+    blocks: doc.blocks.map((b) => ({
+      id: b.id,
+      kind: b.kind,
+      text: b.text,
+      rows: b.rows,
+    })),
+  });
 
   const runAction = async (
     action: AIActionType,
@@ -374,76 +407,190 @@ export function AiAssistantDrawer({
     const effectiveMode: AIGroundingMode =
       action === 'auto-frame' ? 'internal-only' : opts?.forceMode ?? groundingMode;
 
+    const useAllOpenDocs =
+      action !== 'auto-frame' &&
+      multiDocScope === 'all-open' &&
+      openDocs.length > 1;
+
+    const priorHistory: AIChatHistoryItem[] =
+      action === 'ask' || action === 'explain-selection'
+        ? messages
+            .filter(
+              (m) =>
+                (m.role === 'user' || m.role === 'assistant') &&
+                !m.isStreaming &&
+                m.content.trim().length > 0
+            )
+            .slice(-10)
+            .map((m) => ({
+              role: m.role as 'user' | 'assistant',
+              content: m.content,
+            }))
+        : [];
+
     const userLabel =
       opts?.userLabel ??
       (action === 'summarize'
-        ? 'Tóm tắt điểm chính của tài liệu'
+        ? useAllOpenDocs
+          ? `Tóm tắt & đối chiếu ${openDocs.length} tài liệu đang mở`
+          : 'Tóm tắt điểm chính của tài liệu'
         : action === 'auto-frame'
           ? 'Đóng khung các đoạn cốt lõi'
           : action === 'explain-selection'
             ? `Giải thích: "${(opts?.selectedText ?? '').slice(0, 120)}${(opts?.selectedText ?? '').length > 120 ? '...' : ''}"`
             : opts?.question ?? '');
 
-    appendMessage(activeDoc.id, {
+    onAppendMessage(activeDoc.id, {
       id: `u-${Date.now()}`,
       role: 'user',
       content: userLabel,
       createdAt: new Date().toISOString(),
     });
 
-    setIsLoading(true);
-    try {
-      const res = await analyzeDocumentWithAI({
-        provider: selectedProvider.id,
-        groundingMode: effectiveMode,
-        action,
-        question: opts?.question,
-        selectedText: opts?.selectedText,
-        document: {
-          fileName: activeDoc.fileName,
-          blocks: activeDoc.blocks.map((b) => ({
-            id: b.id,
-            kind: b.kind,
-            text: b.text,
-            rows: b.rows,
-          })),
-        },
-      });
+    const payload = {
+      provider: selectedProvider.id,
+      groundingMode: effectiveMode,
+      action,
+      question: opts?.question,
+      selectedText: opts?.selectedText,
+      history: priorHistory,
+      document: buildDocPayload(activeDoc),
+      documents: useAllOpenDocs
+        ? [activeDoc, ...openDocs.filter((d) => d.id !== activeDoc.id)].map(
+            buildDocPayload
+          )
+        : undefined,
+    };
 
-      if (
-        action === 'auto-frame' &&
-        res.suggestedFrames &&
-        res.suggestedFrames.length > 0
-      ) {
-        onApplyAiFrames(
+    setIsLoading(true);
+
+    // Non-streaming path for auto-frame JSON extraction
+    if (action === 'auto-frame') {
+      try {
+        const res = await analyzeDocumentWithAI(payload);
+        if (res.suggestedFrames && res.suggestedFrames.length > 0) {
+          onApplyAiFrames(
+            activeDoc.id,
+            res.suggestedFrames.map((f) => ({ blockId: f.blockId, note: f.reason })),
+            activeColor
+          );
+        }
+        void loadProviders();
+        onAppendMessage(activeDoc.id, {
+          id: `a-${Date.now()}`,
+          role: 'assistant',
+          content: res.answer,
+          modelUsed: res.modelUsed,
+          groundingMode: res.groundingMode,
+          suggestedFrames: res.suggestedFrames,
+          createdAt: new Date().toISOString(),
+        });
+      } catch (err) {
+        const msg =
+          err instanceof Error ? err.message : 'Lỗi không xác định khi gọi AI.';
+        onAppendMessage(activeDoc.id, {
+          id: `e-${Date.now()}`,
+          role: 'error',
+          content: msg,
+          createdAt: new Date().toISOString(),
+        });
+      } finally {
+        setIsLoading(false);
+      }
+      return;
+    }
+
+    // Streaming SSE path for summarize / explain-selection / ask
+    const assistantMsgId = `a-${Date.now()}`;
+    onAppendMessage(activeDoc.id, {
+      id: assistantMsgId,
+      role: 'assistant',
+      content: '',
+      groundingMode: effectiveMode,
+      modelUsed: selectedProvider.modelName,
+      isStreaming: true,
+      createdAt: new Date().toISOString(),
+    });
+
+    const controller = new AbortController();
+    abortRef.current = controller;
+
+    try {
+      await streamAnalyzeDocumentWithAI(
+        payload,
+        {
+          onDelta: (chunk) => {
+            onUpdateMessage(
+              activeDoc.id,
+              assistantMsgId,
+              (prev) => ({ ...prev, content: prev.content + chunk }),
+              false
+            );
+          },
+          onDone: (res) => {
+            onUpdateMessage(
+              activeDoc.id,
+              assistantMsgId,
+              (prev) => ({
+                ...prev,
+                content: res.answer || prev.content,
+                modelUsed: res.modelUsed,
+                groundingMode: res.groundingMode,
+                sources: res.sources,
+                isStreaming: false,
+              }),
+              true
+            );
+            void loadProviders();
+          },
+          onError: (errMsg) => {
+            onUpdateMessage(
+              activeDoc.id,
+              assistantMsgId,
+              (prev) => ({
+                ...prev,
+                role: prev.content.trim() ? 'assistant' : 'error',
+                content: prev.content.trim()
+                  ? `${prev.content}\n\n_(Ngắt giữa chừng: ${errMsg})_`
+                  : errMsg,
+                isStreaming: false,
+              }),
+              true
+            );
+            void loadProviders();
+          },
+        },
+        controller.signal
+      );
+    } catch (err) {
+      if (controller.signal.aborted) {
+        onUpdateMessage(
           activeDoc.id,
-          res.suggestedFrames.map((f) => ({ blockId: f.blockId, note: f.reason })),
-          activeColor
+          assistantMsgId,
+          (prev) => ({
+            ...prev,
+            content: prev.content.trim() || '_Đã dừng phản hồi._',
+            isStreaming: false,
+          }),
+          true
+        );
+      } else {
+        const msg =
+          err instanceof Error ? err.message : 'Lỗi kết nối khi gọi AI.';
+        onUpdateMessage(
+          activeDoc.id,
+          assistantMsgId,
+          (prev) => ({
+            ...prev,
+            role: 'error',
+            content: msg,
+            isStreaming: false,
+          }),
+          true
         );
       }
-
-      void loadProviders();
-      appendMessage(activeDoc.id, {
-        id: `a-${Date.now()}`,
-        role: 'assistant',
-        content: res.answer,
-        modelUsed: res.modelUsed,
-        groundingMode: res.groundingMode,
-        sources: res.sources,
-        suggestedFrames: res.suggestedFrames,
-        createdAt: new Date().toISOString(),
-      });
-    } catch (err) {
-      const msg =
-        err instanceof Error ? err.message : 'Lỗi không xác định khi gọi AI.';
-      void loadProviders();
-      appendMessage(activeDoc.id, {
-        id: `e-${Date.now()}`,
-        role: 'error',
-        content: msg,
-        createdAt: new Date().toISOString(),
-      });
     } finally {
+      abortRef.current = null;
       setIsLoading(false);
     }
   };
@@ -479,9 +626,7 @@ export function AiAssistantDrawer({
             <button
               type="button"
               className="icon-btn-sm"
-              onClick={() =>
-                setMessagesByDoc((prev) => ({ ...prev, [activeDoc.id]: [] }))
-              }
+              onClick={() => onClearMessages(activeDoc.id)}
               title="Xóa cuộc trò chuyện"
             >
               <Trash2 size={14} />
@@ -560,9 +705,38 @@ export function AiAssistantDrawer({
             <span>Kèm nguồn uy tín</span>
           </button>
         </div>
+
+        {/* Multi-doc context toggle when 2+ files are open */}
+        {openDocs.length > 1 && (
+          <div
+            className="ai-multidoc-row"
+            role="group"
+            aria-label="Phạm vi tài liệu đang mở"
+          >
+            <button
+              type="button"
+              className={multiDocScope === 'current' ? 'is-active' : ''}
+              onClick={() => onMultiDocScopeChange('current')}
+            >
+              <FileText size={12} />
+              <span>File đang xem</span>
+            </button>
+            <button
+              type="button"
+              className={multiDocScope === 'all-open' ? 'is-active' : ''}
+              onClick={() => onMultiDocScopeChange('all-open')}
+            >
+              <Files size={12} />
+              <span>Tất cả {openDocs.length} file</span>
+            </button>
+          </div>
+        )}
+
         <p className="ai-scope-desc">
           {groundingMode === 'internal-only'
-            ? 'Chỉ trích xuất và trả lời dựa trên nội dung trong file tải lên.'
+            ? multiDocScope === 'all-open' && openDocs.length > 1
+              ? `Trả lời & so sánh nội bộ trên cả ${openDocs.length} tài liệu đang mở.`
+              : 'Chỉ trích xuất và trả lời dựa trên nội dung trong file tải lên.'
             : selectedProvider.supportsWebSearch
               ? 'Ưu tiên file tải lên, kết hợp Google Search dẫn link nguồn uy tín.'
               : 'Model này không tự tìm web trực tiếp — chọn Gemini để có link trích dẫn.'}
@@ -590,7 +764,11 @@ export function AiAssistantDrawer({
           onClick={() => void runAction('summarize')}
         >
           <Sparkles size={13} />
-          <span>Tóm tắt điểm chính</span>
+          <span>
+            {multiDocScope === 'all-open' && openDocs.length > 1
+              ? `So sánh & tóm tắt ${openDocs.length} file`
+              : 'Tóm tắt điểm chính'}
+          </span>
         </button>
         <button
           type="button"
@@ -621,7 +799,7 @@ export function AiAssistantDrawer({
         )}
       </div>
 
-      {/* Chat history */}
+      {/* Chat history (persisted in IndexedDB across reloads) */}
       <div className="ai-chat-list">
         {!activeDoc ? (
           <div className="ai-empty-hint">
@@ -630,7 +808,7 @@ export function AiAssistantDrawer({
             </p>
             <p>
               Chọn một tài liệu bên trái hoặc kéo thả file vào vùng đọc để bắt
-              đầu hỏi đáp nội bộ hoặc đối chiếu nguồn uy tín.
+              đầu hỏi đáp nhiều lượt, so sánh nhiều file hoặc đối chiếu nguồn uy tín.
             </p>
           </div>
         ) : messages.length === 0 ? (
@@ -639,8 +817,7 @@ export function AiAssistantDrawer({
               Sẵn sàng phân tích <strong>{activeDoc.fileName}</strong>
             </p>
             <p>
-              Dùng nút tác vụ nhanh phía trên, đặt câu hỏi bên dưới, hoặc bôi đen
-              bất kỳ đoạn chữ nào rồi bấm <strong>Hỏi Gemini</strong>.
+              Hỏi nối tiếp nhiều lượt như trò chuyện thật — AI nhớ ngữ cảnh trước đó và lưu lịch sử ngay cả khi bạn tải lại trang.
             </p>
           </div>
         ) : (
@@ -672,7 +849,17 @@ export function AiAssistantDrawer({
                       <span className="ai-model-chip">{m.modelUsed}</span>
                     )}
                   </div>
-                  <SafeMarkdown content={m.content} />
+                  {m.content ? (
+                    <SafeMarkdown content={m.content} />
+                  ) : (
+                    <div className="ai-streaming-init">
+                      <span className="simple-spinner" />
+                      <span>Đang đọc &amp; soạn câu trả lời...</span>
+                    </div>
+                  )}
+                  {m.isStreaming && m.content && (
+                    <span className="ai-stream-cursor" aria-hidden="true" />
+                  )}
                 </>
               ) : (
                 <div className="ai-msg-content">{m.content}</div>
@@ -721,20 +908,10 @@ export function AiAssistantDrawer({
           ))
         )}
 
-        {isLoading && (
-          <div className="ai-msg is-loading">
-            <div className="simple-spinner" />
-            <span>
-              {groundingMode === 'with-web-sources'
-                ? 'Đang đọc tài liệu & tra cứu nguồn uy tín...'
-                : 'Đang đọc nội bộ tài liệu...'}
-            </span>
-          </div>
-        )}
         <div ref={scrollEndRef} />
       </div>
 
-      {/* Bottom Q&A input */}
+      {/* Bottom Q&A input with Stop button during streaming */}
       <form className="ai-input-bar" onSubmit={handleSubmit}>
         <input
           type="text"
@@ -742,20 +919,33 @@ export function AiAssistantDrawer({
           onChange={(e) => setQuestion(e.target.value)}
           placeholder={
             activeDoc
-              ? groundingMode === 'with-web-sources'
-                ? 'Hỏi hoặc kiểm chứng với nguồn uy tín...'
-                : 'Hỏi thông tin bên trong tài liệu...'
+              ? multiDocScope === 'all-open' && openDocs.length > 1
+                ? `Hỏi hoặc so sánh trên ${openDocs.length} tài liệu...`
+                : groundingMode === 'with-web-sources'
+                  ? 'Hỏi hoặc kiểm chứng với nguồn uy tín...'
+                  : 'Hỏi tiếp về tài liệu này...'
               : 'Mở một tài liệu để đặt câu hỏi...'
           }
           disabled={isLoading || !activeDoc}
         />
-        <button
-          type="submit"
-          disabled={isLoading || !activeDoc || !question.trim()}
-          title="Gửi câu hỏi"
-        >
-          <Send size={15} />
-        </button>
+        {isLoading ? (
+          <button
+            type="button"
+            className="ai-stop-btn"
+            onClick={handleStopStream}
+            title="Dừng trả lời"
+          >
+            <Square size={13} />
+          </button>
+        ) : (
+          <button
+            type="submit"
+            disabled={!activeDoc || !question.trim()}
+            title="Gửi câu hỏi"
+          >
+            <Send size={15} />
+          </button>
+        )}
       </form>
     </aside>
   );

@@ -39,16 +39,25 @@ export interface AIDocumentBlockInput {
   rows?: string[][];
 }
 
+export interface AIDocumentInput {
+  fileName: string;
+  blocks: AIDocumentBlockInput[];
+}
+
+export interface AIChatTurn {
+  role: 'user' | 'assistant';
+  content: string;
+}
+
 export interface AIAnalyzeRequest {
   provider?: AIProviderId | string;
   groundingMode?: AIGroundingMode;
   action: AIActionType;
   question?: string;
   selectedText?: string;
-  document: {
-    fileName: string;
-    blocks: AIDocumentBlockInput[];
-  };
+  history?: AIChatTurn[];
+  document: AIDocumentInput;
+  documents?: AIDocumentInput[];
 }
 
 export interface AISuggestedFrame {
@@ -228,7 +237,6 @@ export function reloadLocalEnv(): void {
 
   for (const [key, val] of foundKeys.entries()) {
     const prev = localEnvSnapshot.get(key);
-    // Do not overwrite externally provided environment variables (e.g. Vercel dashboard)
     if (process.env[key] === undefined || process.env[key] === prev || prev !== undefined) {
       process.env[key] = val;
       localEnvSnapshot.set(key, val);
@@ -287,7 +295,7 @@ function requireKeyOrThrow(provider: AIProviderId): string {
   const meta = PROVIDER_DEFS.find((p) => p.id === provider);
   const envName = meta?.envVarName ?? 'GEMINI_API_KEY';
   throw new Error(
-    `Chưa điền ${envName} trong file .env (thư mục reader/.env). Hãy mở file .env, dán key miễn phí và lưu lại rồi bấm làm mới — không cần khởi động lại.`
+    `Chưa điền ${envName} trong file .env (thư mục reader/.env) hoặc Environment Variables trên Vercel.`
   );
 }
 
@@ -295,20 +303,25 @@ function stripThinkingTags(raw: string): string {
   return raw.replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
 }
 
-function buildDocumentContext(
-  fileName: string,
+function formatSingleDocumentBlocks(
   blocks: AIDocumentBlockInput[],
-  maxChars: number
-): { context: string; validBlockIds: Set<string>; truncated: boolean } {
+  maxChars: number,
+  collectIds?: Set<string>
+): { body: string; truncated: boolean } {
   const lines: string[] = [];
-  const validBlockIds = new Set<string>();
   let totalChars = 0;
   let truncated = false;
 
   for (const blk of blocks) {
     if (blk.kind === 'page-break') continue;
     let text = (blk.text ?? '').trim();
-    if (!text && blk.rows && blk.rows.length > 0) {
+    if (blk.kind === 'table' && blk.rows && blk.rows.length > 0) {
+      text = blk.rows
+        .slice(0, 40)
+        .map((r) => r.filter(Boolean).join(' | '))
+        .filter(Boolean)
+        .join('\n');
+    } else if (!text && blk.rows && blk.rows.length > 0) {
       text = blk.rows
         .slice(0, 30)
         .map((r) => r.filter(Boolean).join(' | '))
@@ -322,88 +335,168 @@ function buildDocumentContext(
       const remaining = maxChars - totalChars;
       if (remaining > 200) {
         lines.push(`${entry.slice(0, remaining)}...`);
-        validBlockIds.add(blk.id);
+        collectIds?.add(blk.id);
       }
       truncated = true;
       break;
     }
 
     lines.push(entry);
-    validBlockIds.add(blk.id);
+    collectIds?.add(blk.id);
     totalChars += entry.length + 2;
   }
 
+  return { body: lines.join('\n\n'), truncated };
+}
+
+function buildMultiDocumentContext(
+  docs: AIDocumentInput[],
+  maxChars: number
+): { context: string; validBlockIds: Set<string>; truncated: boolean } {
+  const validBlockIds = new Set<string>();
+  if (docs.length === 1) {
+    const res = formatSingleDocumentBlocks(docs[0].blocks, maxChars, validBlockIds);
+    return {
+      context: `Tên tài liệu: ${docs[0].fileName}\n\n${res.body}`,
+      validBlockIds,
+      truncated: res.truncated,
+    };
+  }
+
+  const perDocBudget = Math.max(4_000, Math.floor(maxChars / docs.length));
+  const sections: string[] = [];
+  let anyTruncated = false;
+
+  docs.forEach((doc, i) => {
+    const res = formatSingleDocumentBlocks(
+      doc.blocks,
+      perDocBudget,
+      i === 0 ? validBlockIds : undefined
+    );
+    if (res.truncated) anyTruncated = true;
+    sections.push(`=== TÀI LIỆU ${i + 1}: ${doc.fileName} ===\n\n${res.body}`);
+  });
+
   return {
-    context: `Tên tài liệu: ${fileName}\n\n${lines.join('\n\n')}`,
+    context: sections.join('\n\n---\n\n'),
     validBlockIds,
-    truncated,
+    truncated: anyTruncated,
   };
 }
 
-function buildPrompts(
+function buildConversationPayload(
   req: AIAnalyzeRequest,
   groundingMode: AIGroundingMode,
   supportsWebSearch: boolean,
   context: string,
+  docCount: number,
   truncated: boolean
-): { system: string; userPrompt: string } {
+): { system: string; turns: AIChatTurn[] } {
   const truncNote = truncated
-    ? '\n(Lưu ý: Tài liệu rất dài nên nội dung gửi phân tích đã được rút gọn phần đầu.)'
+    ? '\n(Lưu ý: Tài liệu rất dài nên nội dung gửi phân tích đã được rút gọn một phần.)'
     : '';
 
   if (req.action === 'auto-frame') {
     return {
       system:
         'Bạn là chuyên gia phân tích tài liệu. Nhiệm vụ: chọn ra 3 đến 8 đoạn quan trọng nhất (dựa vào mã đoạn [blk-X] có trong tài liệu tải lên) để đóng khung highlight cho người đọc. CHỈ dựa vào nội dung tài liệu. BẮT BUỘC chỉ trả về JSON hợp lệ theo đúng schema, không giải thích ngoài JSON: {"summary":"tóm tắt ngắn 2-3 câu bằng tiếng Việt","highlights":[{"blockId":"blk-X","reason":"lý do ngắn gọn dưới 20 từ"}]}',
-      userPrompt: `Hãy phân tích tài liệu sau và chọn các đoạn cốt lõi nhất cần đóng khung highlight.${truncNote}\n\n${context}`,
+      turns: [
+        {
+          role: 'user',
+          content: `Hãy phân tích tài liệu sau và chọn các đoạn cốt lõi nhất cần đóng khung highlight.${truncNote}\n\n${context}`,
+        },
+      ],
     };
   }
 
   const useWeb = groundingMode === 'with-web-sources';
-  const systemPrompt = useWeb
-    ? [
-        'Bạn là trợ lý nghiên cứu và đọc hiểu tài liệu tiếng Việt.',
-        supportsWebSearch
-          ? 'Tài liệu tải lên là nguồn ngữ cảnh chính; bạn được phép sử dụng Google Search để tra cứu và đối chiếu thêm các nguồn uy tín bên ngoài.'
-          : 'Tài liệu tải lên là nguồn ngữ cảnh chính; hãy bổ sung bối cảnh từ kiến thức chuyên môn đáng tin cậy khi cần, và lưu ý rằng model này không tự truy cập web trực tiếp (chọn Gemini để có link trích dẫn trực tiếp).',
-        'Ưu tiên nguồn chính thức như cổng thông tin chính phủ, văn bản quy phạm pháp luật, chuẩn mực nghề nghiệp hoặc tổ chức học thuật.',
-        'Trình bày mạch lạc, ngắn gọn bằng tiếng Việt (ưu tiên gạch đầu dòng). Phân tách rõ phần **Từ tài liệu** và phần **Từ nguồn uy tín bên ngoài**.',
-      ].join(' ')
-    : [
-        'Bạn là trợ lý đọc hiểu tài liệu tiếng Việt hoạt động nghiêm ngặt ở chế độ NỘI BỘ TÀI LIỆU.',
-        'CHỈ được trả lời dựa trên thông tin xuất hiện trực tiếp trong nội dung tài liệu tải lên. Tuyệt đối KHÔNG sử dụng kiến thức bên ngoài hay suy diễn thêm ngoài văn bản.',
-        'Nếu tài liệu không đề cập hoặc không đủ căn cứ để trả lời, hãy nêu rõ: "Tài liệu tải lên không đề cập đến thông tin này." và gợi ý người dùng bật chế độ "Kèm nguồn uy tín" nếu cần tra cứu thêm bên ngoài.',
-        'Trả lời trực tiếp vào trọng tâm, ngắn gọn, dùng gạch đầu dòng rõ ràng, dễ đọc.',
-      ].join(' ');
+  const multiDocNote =
+    docCount > 1
+      ? `Người dùng đang mở ${docCount} tài liệu cùng lúc. Khi trả lời hoặc so sánh, hãy nêu rõ thông tin nằm ở tài liệu nào.`
+      : '';
 
+  const systemPrompt = [
+    useWeb
+      ? [
+          'Bạn là trợ lý nghiên cứu và đọc hiểu tài liệu tiếng Việt.',
+          supportsWebSearch
+            ? 'Tài liệu tải lên là nguồn ngữ cảnh chính; bạn được phép sử dụng Google Search để tra cứu và đối chiếu thêm các nguồn uy tín bên ngoài.'
+            : 'Tài liệu tải lên là nguồn ngữ cảnh chính; hãy bổ sung bối cảnh từ kiến thức chuyên môn đáng tin cậy khi cần, và lưu ý rằng model này không tự truy cập web trực tiếp.',
+          'Ưu tiên nguồn chính thức như cổng thông tin chính phủ, văn bản quy phạm pháp luật, chuẩn mực nghề nghiệp hoặc tổ chức học thuật.',
+          'Trình bày mạch lạc, ngắn gọn bằng tiếng Việt (ưu tiên gạch đầu dòng). Phân tách rõ phần **Từ tài liệu** và phần **Từ nguồn uy tín bên ngoài**.',
+        ].join(' ')
+      : [
+          'Bạn là trợ lý đọc hiểu tài liệu tiếng Việt hoạt động nghiêm ngặt ở chế độ NỘI BỘ TÀI LIỆU.',
+          'CHỈ được trả lời dựa trên thông tin xuất hiện trực tiếp trong nội dung tài liệu tải lên. Tuyệt đối KHÔNG sử dụng kiến thức bên ngoài hay suy diễn thêm ngoài văn bản.',
+          'Nếu tài liệu không đề cập hoặc không đủ căn cứ để trả lời, hãy nêu rõ: "Tài liệu tải lên không đề cập đến thông tin này." và gợi ý người dùng bật chế độ "Kèm nguồn uy tín" nếu cần tra cứu thêm bên ngoài.',
+          'Trả lời trực tiếp vào trọng tâm, ngắn gọn, dùng gạch đầu dòng rõ ràng, dễ đọc.',
+        ].join(' '),
+    multiDocNote,
+  ]
+    .filter(Boolean)
+    .join(' ');
+
+  let currentUserMsg: string;
   if (req.action === 'summarize') {
     const webClause = useWeb
       ? ' Đồng thời kiểm chứng và bổ sung bối cảnh từ nguồn uy tín nếu cần thiết.'
       : '';
-    return {
-      system: systemPrompt,
-      userPrompt: `Hãy tóm tắt các điểm chính cốt lõi, mục tiêu/kết luận và các lưu ý quan trọng của tài liệu sau bằng tiếng Việt.${webClause}${truncNote}\n\n${context}`,
-    };
-  }
-
-  if (req.action === 'explain-selection') {
+    currentUserMsg = `Hãy tóm tắt các điểm chính cốt lõi, mục tiêu/kết luận và các lưu ý quan trọng của tài liệu bằng tiếng Việt.${webClause}`;
+  } else if (req.action === 'explain-selection') {
     const selected = (req.selectedText ?? '').trim();
     const webClause = useWeb
       ? ' Có thể tra cứu thêm văn bản/nguồn uy tín để làm rõ thuật ngữ hoặc căn cứ liên quan.'
       : '';
+    currentUserMsg = `Hãy giải thích ngắn gọn, dễ hiểu đoạn trích sau trong ngữ cảnh của tài liệu, nêu rõ ý nghĩa chính và điểm cần lưu ý.${webClause}\n\nĐOẠN TRÍCH:\n"${selected}"`;
+  } else {
+    currentUserMsg =
+      (req.question ?? '').trim() ||
+      'Hãy nêu những điểm quan trọng nhất của tài liệu này.';
+  }
+
+  const sanitizedHistory = (req.history ?? [])
+    .filter(
+      (h) =>
+        (h.role === 'user' || h.role === 'assistant') &&
+        typeof h.content === 'string' &&
+        h.content.trim().length > 0
+    )
+    .slice(-10)
+    .map((h) => ({
+      role: h.role,
+      content: h.content.trim().slice(0, 2200),
+    }));
+
+  if (sanitizedHistory.length === 0) {
     return {
       system: systemPrompt,
-      userPrompt: `Hãy giải thích ngắn gọn, dễ hiểu đoạn trích sau trong ngữ cảnh của tài liệu, nêu rõ ý nghĩa chính và điểm cần lưu ý.${webClause}${truncNote}\n\nĐOẠN TRÍCH:\n"${selected}"\n\nNGỮ CẢNH TÀI LIỆU:\n${context}`,
+      turns: [
+        {
+          role: 'user',
+          content: `${currentUserMsg}${truncNote}\n\nNỘI DUNG TÀI LIỆU:\n${context}`,
+        },
+      ],
     };
   }
 
-  const q =
-    (req.question ?? '').trim() ||
-    'Hãy nêu những điểm quan trọng nhất của tài liệu này.';
-  return {
-    system: systemPrompt,
-    userPrompt: `Câu hỏi của người đọc: ${q}${truncNote}\n\nNỘI DUNG TÀI LIỆU:\n${context}`,
-  };
+  // Put document context in Turn 1, followed by prior conversation turns, then the latest question
+  const turns: AIChatTurn[] = [
+    {
+      role: 'user',
+      content: `Đây là nội dung tài liệu tham chiếu cho cuộc hội thoại này:${truncNote}\n\n${context}`,
+    },
+    {
+      role: 'assistant',
+      content: 'Tôi đã đọc xong tài liệu. Bạn cần hỏi hay phân tích nội dung nào?',
+    },
+    ...sanitizedHistory,
+    {
+      role: 'user',
+      content: currentUserMsg,
+    },
+  ];
+
+  return { system: systemPrompt, turns };
 }
 
 function parseAutoFrameResponse(
@@ -487,11 +580,25 @@ function extractGroundingSources(groundingMetadata?: {
   return { sources, searchQueries };
 }
 
+function toGeminiContents(turns: AIChatTurn[]) {
+  return turns.map((t) => ({
+    role: t.role === 'assistant' ? 'model' : 'user',
+    parts: [{ text: t.content }],
+  }));
+}
+
+function toOpenAIMessages(system: string, turns: AIChatTurn[]) {
+  return [
+    { role: 'system', content: system },
+    ...turns.map((t) => ({ role: t.role, content: t.content })),
+  ];
+}
+
 async function callGemini(
   model: string,
   apiKey: string,
   system: string,
-  userPrompt: string,
+  turns: AIChatTurn[],
   useGoogleSearch: boolean
 ): Promise<{
   text: string;
@@ -503,7 +610,7 @@ async function callGemini(
 
   const payload: Record<string, unknown> = {
     systemInstruction: { parts: [{ text: system }] },
-    contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
+    contents: toGeminiContents(turns),
     generationConfig: { temperature: useGoogleSearch ? 0.25 : 0.15 },
   };
 
@@ -531,12 +638,12 @@ async function callGemini(
   if (!res.ok) {
     if (res.status === 400 || res.status === 401 || res.status === 403) {
       throw new Error(
-        `Gemini API (${model}) từ chối yêu cầu (${data.error?.message ?? res.status}). Kiểm tra lại GEMINI_API_KEY trong file .env.`
+        `Gemini API (${model}) từ chối yêu cầu (${data.error?.message ?? res.status}). Kiểm tra lại GEMINI_API_KEY.`
       );
     }
     if (res.status === 429) {
       throw new Error(
-        'Gemini đang tạm chạm giới hạn lượt gọi (rate limit). Hãy thử đợi ít giây hoặc chuyển sang model miễn phí khác.'
+        'Gemini đang tạm chạm giới hạn lượt gọi (rate limit). Hãy thử đợi ít giây hoặc đổi model khác.'
       );
     }
     throw new Error(
@@ -562,6 +669,166 @@ async function callGemini(
   return { text, modelUsed: model, sources, searchQueries };
 }
 
+async function streamGemini(
+  model: string,
+  apiKey: string,
+  system: string,
+  turns: AIChatTurn[],
+  useGoogleSearch: boolean,
+  onDelta: (chunk: string) => void
+): Promise<{
+  text: string;
+  modelUsed: string;
+  sources: AISourceCitation[];
+  searchQueries: string[];
+}> {
+  const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:streamGenerateContent?alt=sse&key=${encodeURIComponent(apiKey)}`;
+
+  const payload: Record<string, unknown> = {
+    systemInstruction: { parts: [{ text: system }] },
+    contents: toGeminiContents(turns),
+    generationConfig: { temperature: useGoogleSearch ? 0.25 : 0.15 },
+  };
+
+  if (useGoogleSearch) {
+    payload.tools = [{ google_search: {} }];
+  }
+
+  const res = await fetch(url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+
+  if (!res.ok || !res.body) {
+    const errData = (await res.json().catch(() => ({}))) as {
+      error?: { message?: string };
+    };
+    if (res.status === 429) {
+      throw new Error(
+        'Gemini đang tạm chạm giới hạn lượt gọi (rate limit). Hãy thử đợi ít giây rồi thử lại.'
+      );
+    }
+    throw new Error(
+      `Lỗi gọi Gemini (${res.status}): ${errData.error?.message ?? 'Không rõ nguyên nhân'}`
+    );
+  }
+
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder('utf-8');
+  let buffer = '';
+  let fullText = '';
+  const allSources = new Map<string, AISourceCitation>();
+  const allQueries = new Set<string>();
+
+  while (true) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+
+    const lines = buffer.split(/\r?\n/);
+    buffer = lines.pop() ?? '';
+
+    for (const rawLine of lines) {
+      const line = rawLine.trim();
+      if (!line.startsWith('data:')) continue;
+      const jsonStr = line.slice(5).trim();
+      if (!jsonStr || jsonStr === '[DONE]') continue;
+
+      try {
+        const parsed = JSON.parse(jsonStr) as {
+          candidates?: Array<{
+            content?: { parts?: Array<{ text?: string }> };
+            groundingMetadata?: {
+              groundingChunks?: Array<{ web?: { uri?: string; title?: string } }>;
+              webSearchQueries?: string[];
+            };
+          }>;
+        };
+        const candidate = parsed.candidates?.[0];
+        const delta =
+          candidate?.content?.parts?.map((p) => p.text ?? '').join('') ?? '';
+        if (delta) {
+          fullText += delta;
+          onDelta(delta);
+        }
+        if (useGoogleSearch && candidate?.groundingMetadata) {
+          const { sources, searchQueries } = extractGroundingSources(
+            candidate.groundingMetadata
+          );
+          for (const s of sources) allSources.set(s.uri, s);
+          for (const q of searchQueries) allQueries.add(q);
+        }
+      } catch {
+        // Ignore partial chunk JSON
+      }
+    }
+  }
+
+  if (!fullText.trim()) {
+    throw new Error('Gemini không trả về nội dung phân tích.');
+  }
+
+  return {
+    text: fullText.trim(),
+    modelUsed: model,
+    sources: Array.from(allSources.values()),
+    searchQueries: Array.from(allQueries.values()),
+  };
+}
+
+class ThinkTagStreamFilter {
+  private insideThink = false;
+  private carry = '';
+
+  push(chunk: string): string {
+    const input = this.carry + chunk;
+    this.carry = '';
+    let out = '';
+    let idx = 0;
+
+    while (idx < input.length) {
+      if (!this.insideThink) {
+        const openIdx = input.indexOf('<think>', idx);
+        if (openIdx === -1) {
+          // Hold back trailing partial "<think"
+          const partial = input.lastIndexOf('<');
+          if (partial >= idx && '<think>'.startsWith(input.slice(partial))) {
+            out += input.slice(idx, partial);
+            this.carry = input.slice(partial);
+          } else {
+            out += input.slice(idx);
+          }
+          break;
+        }
+        out += input.slice(idx, openIdx);
+        this.insideThink = true;
+        idx = openIdx + 7;
+      } else {
+        const closeIdx = input.indexOf('</think>', idx);
+        if (closeIdx === -1) {
+          const partial = input.lastIndexOf('<');
+          if (partial >= idx && '</think>'.startsWith(input.slice(partial))) {
+            this.carry = input.slice(partial);
+          }
+          break;
+        }
+        this.insideThink = false;
+        idx = closeIdx + 8;
+      }
+    }
+
+    return out;
+  }
+
+  flush(): string {
+    if (this.insideThink) return '';
+    const rem = this.carry;
+    this.carry = '';
+    return rem;
+  }
+}
+
 async function callOpenAICompatible(opts: {
   endpoint: string;
   apiKey: string;
@@ -570,7 +837,7 @@ async function callOpenAICompatible(opts: {
   providerLabel: string;
   extraHeaders?: Record<string, string>;
   system: string;
-  userPrompt: string;
+  turns: AIChatTurn[];
 }): Promise<{
   text: string;
   modelUsed: string;
@@ -586,10 +853,7 @@ async function callOpenAICompatible(opts: {
     },
     body: JSON.stringify({
       model: opts.model,
-      messages: [
-        { role: 'system', content: opts.system },
-        { role: 'user', content: opts.userPrompt },
-      ],
+      messages: toOpenAIMessages(opts.system, opts.turns),
       temperature: 0.2,
     }),
   });
@@ -603,12 +867,12 @@ async function callOpenAICompatible(opts: {
   if (!res.ok) {
     if (res.status === 401 || res.status === 403) {
       throw new Error(
-        `${opts.providerLabel} từ chối API key (${data.error?.message ?? res.status}). Kiểm tra lại ${opts.envVarName} trong file .env.`
+        `${opts.providerLabel} từ chối API key (${data.error?.message ?? res.status}). Kiểm tra lại ${opts.envVarName}.`
       );
     }
     if (res.status === 429) {
       throw new Error(
-        `${opts.providerLabel} đang tạm chạm giới hạn lượt gọi miễn phí. Hãy thử lại sau hoặc chuyển sang provider free khác.`
+        `${opts.providerLabel} đang tạm chạm giới hạn lượt gọi miễn phí. Hãy thử lại sau hoặc đổi model khác.`
       );
     }
     throw new Error(
@@ -629,9 +893,102 @@ async function callOpenAICompatible(opts: {
   };
 }
 
+async function streamOpenAICompatible(opts: {
+  endpoint: string;
+  apiKey: string;
+  model: string;
+  envVarName: string;
+  providerLabel: string;
+  extraHeaders?: Record<string, string>;
+  system: string;
+  turns: AIChatTurn[];
+  onDelta: (chunk: string) => void;
+}): Promise<{
+  text: string;
+  modelUsed: string;
+  sources: AISourceCitation[];
+  searchQueries: string[];
+}> {
+  const res = await fetch(opts.endpoint, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${opts.apiKey}`,
+      ...(opts.extraHeaders ?? {}),
+    },
+    body: JSON.stringify({
+      model: opts.model,
+      stream: true,
+      messages: toOpenAIMessages(opts.system, opts.turns),
+      temperature: 0.2,
+    }),
+  });
+
+  if (!res.ok || !res.body) {
+    const errData = (await res.json().catch(() => ({}))) as {
+      error?: { message?: string };
+    };
+    throw new Error(
+      `Lỗi ${opts.providerLabel} (${res.status}): ${errData.error?.message ?? 'Không rõ nguyên nhân'}`
+    );
+  }
+
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder('utf-8');
+  const filter = new ThinkTagStreamFilter();
+  let buffer = '';
+  let fullText = '';
+  let modelUsed = opts.model;
+
+  while (true) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    const lines = buffer.split(/\r?\n/);
+    buffer = lines.pop() ?? '';
+
+    for (const rawLine of lines) {
+      const line = rawLine.trim();
+      if (!line.startsWith('data:')) continue;
+      const jsonStr = line.slice(5).trim();
+      if (!jsonStr || jsonStr === '[DONE]') continue;
+      try {
+        const parsed = JSON.parse(jsonStr) as {
+          model?: string;
+          choices?: Array<{ delta?: { content?: string } }>;
+        };
+        if (parsed.model) modelUsed = parsed.model;
+        const rawDelta = parsed.choices?.[0]?.delta?.content ?? '';
+        if (rawDelta) {
+          const cleanDelta = filter.push(rawDelta);
+          if (cleanDelta) {
+            fullText += cleanDelta;
+            opts.onDelta(cleanDelta);
+          }
+        }
+      } catch {
+        // Ignore partial chunk
+      }
+    }
+  }
+
+  const tail = filter.flush();
+  if (tail) {
+    fullText += tail;
+    opts.onDelta(tail);
+  }
+
+  if (!fullText.trim()) {
+    throw new Error(`${opts.providerLabel} không trả về nội dung.`);
+  }
+
+  return { text: fullText.trim(), modelUsed, sources: [], searchQueries: [] };
+}
+
 async function callOllamaLocal(
   system: string,
-  userPrompt: string
+  turns: AIChatTurn[],
+  onDelta?: (chunk: string) => void
 ): Promise<{
   text: string;
   modelUsed: string;
@@ -640,6 +997,7 @@ async function callOllamaLocal(
 }> {
   const baseUrl = (process.env.OLLAMA_URL?.trim() || 'http://localhost:11434').replace(/\/+$/, '');
   const model = process.env.OLLAMA_MODEL?.trim() || 'qwen3:8b';
+  const streaming = Boolean(onDelta);
 
   let res: Response;
   try {
@@ -648,11 +1006,8 @@ async function callOllamaLocal(
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         model,
-        stream: false,
-        messages: [
-          { role: 'system', content: system },
-          { role: 'user', content: userPrompt },
-        ],
+        stream: streaming,
+        messages: toOpenAIMessages(system, turns),
       }),
     });
   } catch {
@@ -661,28 +1016,65 @@ async function callOllamaLocal(
     );
   }
 
-  const data = (await res.json().catch(() => ({}))) as {
-    message?: { content?: string };
-    error?: string;
-  };
-
   if (!res.ok) {
+    const data = (await res.json().catch(() => ({}))) as { error?: string };
     throw new Error(
       `Lỗi Ollama (${res.status}): ${data.error ?? `Hãy kiểm tra đã tải model "${model}" bằng lệnh: ollama pull ${model}`}`
     );
   }
 
-  const text = stripThinkingTags(data.message?.content ?? '');
-  if (!text) {
-    throw new Error('Ollama không trả về nội dung.');
+  if (!streaming || !res.body) {
+    const data = (await res.json().catch(() => ({}))) as {
+      message?: { content?: string };
+    };
+    const text = stripThinkingTags(data.message?.content ?? '');
+    if (!text) throw new Error('Ollama không trả về nội dung.');
+    return { text, modelUsed: `ollama/${model}`, sources: [], searchQueries: [] };
   }
 
-  return { text, modelUsed: `ollama/${model}`, sources: [], searchQueries: [] };
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder('utf-8');
+  const filter = new ThinkTagStreamFilter();
+  let buffer = '';
+  let fullText = '';
+
+  while (true) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    const lines = buffer.split(/\r?\n/);
+    buffer = lines.pop() ?? '';
+
+    for (const rawLine of lines) {
+      const line = rawLine.trim();
+      if (!line) continue;
+      try {
+        const parsed = JSON.parse(line) as { message?: { content?: string } };
+        const rawDelta = parsed.message?.content ?? '';
+        if (rawDelta) {
+          const clean = filter.push(rawDelta);
+          if (clean) {
+            fullText += clean;
+            onDelta?.(clean);
+          }
+        }
+      } catch {
+        // Ignore partial line
+      }
+    }
+  }
+
+  const tail = filter.flush();
+  if (tail) {
+    fullText += tail;
+    onDelta?.(tail);
+  }
+
+  if (!fullText.trim()) throw new Error('Ollama không trả về nội dung.');
+  return { text: fullText.trim(), modelUsed: `ollama/${model}`, sources: [], searchQueries: [] };
 }
 
-export async function analyzeWithAI(
-  req: AIAnalyzeRequest
-): Promise<AIAnalyzeResponse> {
+function prepareAnalysis(req: AIAnalyzeRequest) {
   reloadLocalEnv();
 
   const providerId = normalizeProviderId(req.provider);
@@ -695,22 +1087,43 @@ export async function analyzeWithAI(
         ? 'with-web-sources'
         : 'internal-only';
 
-  const { context, validBlockIds, truncated } = buildDocumentContext(
-    req.document.fileName,
-    req.document.blocks,
+  const docList =
+    Array.isArray(req.documents) && req.documents.length > 0
+      ? req.documents
+      : [req.document];
+
+  const { context, validBlockIds, truncated } = buildMultiDocumentContext(
+    docList,
     meta.maxChars
   );
 
-  const { system, userPrompt } = buildPrompts(
+  const { system, turns } = buildConversationPayload(
     req,
     groundingMode,
     meta.supportsWebSearch,
     context,
+    docList.length,
     truncated
   );
 
   const useGoogleSearch =
     groundingMode === 'with-web-sources' && meta.supportsWebSearch;
+
+  return { providerId, meta, groundingMode, validBlockIds, system, turns, useGoogleSearch };
+}
+
+export async function analyzeWithAI(
+  req: AIAnalyzeRequest
+): Promise<AIAnalyzeResponse> {
+  const {
+    providerId,
+    meta,
+    groundingMode,
+    validBlockIds,
+    system,
+    turns,
+    useGoogleSearch,
+  } = prepareAnalysis(req);
 
   let rawResult: {
     text: string;
@@ -725,15 +1138,9 @@ export async function analyzeWithAI(
     providerId === 'gemini-3.5-flash-lite'
   ) {
     const apiKey = requireKeyOrThrow(providerId);
-    rawResult = await callGemini(
-      meta.modelName,
-      apiKey,
-      system,
-      userPrompt,
-      useGoogleSearch
-    );
+    rawResult = await callGemini(meta.modelName, apiKey, system, turns, useGoogleSearch);
   } else if (providerId === 'ollama-local') {
-    rawResult = await callOllamaLocal(system, userPrompt);
+    rawResult = await callOllamaLocal(system, turns);
   } else {
     const apiKey = requireKeyOrThrow(providerId);
     const isOpenRouter =
@@ -752,7 +1159,7 @@ export async function analyzeWithAI(
           }
         : undefined,
       system,
-      userPrompt,
+      turns,
     });
   }
 
@@ -767,6 +1174,81 @@ export async function analyzeWithAI(
       modelUsed: rawResult.modelUsed,
       provider: providerId,
     };
+  }
+
+  return {
+    answer: rawResult.text,
+    sources: rawResult.sources,
+    searchQueries: rawResult.searchQueries,
+    groundingMode,
+    modelUsed: rawResult.modelUsed,
+    provider: providerId,
+  };
+}
+
+export async function analyzeWithAIStream(
+  req: AIAnalyzeRequest,
+  onDelta: (chunk: string) => void
+): Promise<AIAnalyzeResponse> {
+  if (req.action === 'auto-frame') {
+    const res = await analyzeWithAI(req);
+    onDelta(res.answer);
+    return res;
+  }
+
+  const {
+    providerId,
+    meta,
+    groundingMode,
+    system,
+    turns,
+    useGoogleSearch,
+  } = prepareAnalysis(req);
+
+  let rawResult: {
+    text: string;
+    modelUsed: string;
+    sources: AISourceCitation[];
+    searchQueries: string[];
+  };
+
+  if (
+    providerId === 'gemini-3.8-flash' ||
+    providerId === 'gemini-4-hydrogen' ||
+    providerId === 'gemini-3.5-flash-lite'
+  ) {
+    const apiKey = requireKeyOrThrow(providerId);
+    rawResult = await streamGemini(
+      meta.modelName,
+      apiKey,
+      system,
+      turns,
+      useGoogleSearch,
+      onDelta
+    );
+  } else if (providerId === 'ollama-local') {
+    rawResult = await callOllamaLocal(system, turns, onDelta);
+  } else {
+    const apiKey = requireKeyOrThrow(providerId);
+    const isOpenRouter =
+      providerId === 'openrouter-free' ||
+      providerId === 'openrouter-nemotron-ultra';
+    rawResult = await streamOpenAICompatible({
+      endpoint: meta.endpoint!,
+      apiKey,
+      model: meta.modelName,
+      envVarName: meta.envVarName,
+      providerLabel: meta.label,
+      extraHeaders: isOpenRouter
+        ? {
+            'HTTP-Referer': 'http://localhost:5173',
+            'X-Title': 'DocLens Reader',
+          }
+        : undefined,
+      system,
+      turns,
+      onDelta,
+    });
   }
 
   return {

@@ -8,7 +8,7 @@ import path3 from "node:path";
 
 // server/parsers/documentParser.ts
 import fs from "node:fs/promises";
-import path from "node:path";
+import path2 from "node:path";
 import crypto from "node:crypto";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
@@ -326,6 +326,928 @@ function analyzeAndEnrichBlocks(rawBlocks) {
   };
 }
 
+// server/ai/aiService.ts
+import { existsSync, readFileSync } from "node:fs";
+import path from "node:path";
+var PROVIDER_DEFS = [
+  {
+    id: "gemini-3.8-flash",
+    label: "Gemini 3.8 Flash",
+    modelName: "gemini-3.8-flash",
+    tierLabel: "Google AI Studio \xB7 Mi\u1EC5n ph\xED",
+    description: "\u0110\u1EDDi m\u1EDBi nh\u1EA5t c\xE2n b\u1EB1ng t\u1ED1c \u0111\u1ED9, ng\u1EEF c\u1EA3nh d\xE0i & Google Search ngu\u1ED3n uy t\xEDn.",
+    envVarName: "GEMINI_API_KEY",
+    supportsWebSearch: true,
+    maxChars: 12e4
+  },
+  {
+    id: "gemini-4-hydrogen",
+    label: "Gemini 4 Hydrogen",
+    modelName: "gemini-4-hydrogen",
+    tierLabel: "Google AI Studio \xB7 Gemini 4 Free",
+    description: "Th\u1EBF h\u1EC7 Gemini 4 \u0111\u1EA7u ti\xEAn c\xF3 b\u1EA3n mi\u1EC5n ph\xED, h\u1ED7 tr\u1EE3 Google Search.",
+    envVarName: "GEMINI_API_KEY",
+    supportsWebSearch: true,
+    maxChars: 12e4
+  },
+  {
+    id: "gemini-3.5-flash-lite",
+    label: "Gemini 3.5 Flash-Lite",
+    modelName: "gemini-3.5-flash-lite",
+    tierLabel: "Google AI Studio \xB7 Si\xEAu nh\u1EB9 Free",
+    description: "R\u1EA5t nhanh, ph\xF9 h\u1EE3p t\xF3m t\u1EAFt v\xE0 tra c\u1EE9u nhanh h\u1EA1n m\u1EE9c cao.",
+    envVarName: "GEMINI_API_KEY",
+    supportsWebSearch: true,
+    maxChars: 12e4
+  },
+  {
+    id: "groq-qwen3.8",
+    label: "Qwen 3.8 27B (Groq)",
+    modelName: "qwen/qwen3.8-27b",
+    tierLabel: "Groq \xB7 Si\xEAu t\u1ED1c Free",
+    description: "Ph\u1EA3n h\u1ED3i t\u1EE9c th\xEC tr\xEAn ph\u1EA7n c\u1EE9ng LPU, r\u1EA5t m\u01B0\u1EE3t v\u1EDBi ti\u1EBFng Vi\u1EC7t.",
+    envVarName: "GROQ_API_KEY",
+    supportsWebSearch: false,
+    maxChars: 45e3,
+    endpoint: "https://api.groq.com/openai/v1/chat/completions"
+  },
+  {
+    id: "groq-gpt-oss-120b",
+    label: "GPT-OSS 120B (Groq)",
+    modelName: "openai/gpt-oss-120b",
+    tierLabel: "Groq \xB7 Flagship Free",
+    description: "M\xF4 h\xECnh 120B t\u1ED1c \u0111\u1ED9 cao tr\xEAn Groq free tier.",
+    envVarName: "GROQ_API_KEY",
+    supportsWebSearch: false,
+    maxChars: 45e3,
+    endpoint: "https://api.groq.com/openai/v1/chat/completions"
+  },
+  {
+    id: "cerebras-gpt-oss-120b",
+    label: "GPT-OSS 120B (Cerebras)",
+    modelName: "gpt-oss-120b",
+    tierLabel: "Cerebras \xB7 ~1M token/ng\xE0y",
+    description: "Throughput c\u1EF1c l\u1EDBn tr\xEAn Cerebras free tier.",
+    envVarName: "CEREBRAS_API_KEY",
+    supportsWebSearch: false,
+    maxChars: 45e3,
+    endpoint: "https://api.cerebras.ai/v1/chat/completions"
+  },
+  {
+    id: "openrouter-free",
+    label: "OpenRouter Auto Free",
+    modelName: "openrouter/free",
+    tierLabel: "OpenRouter \xB7 T\u1EF1 xoay Free",
+    description: "T\u1EF1 ch\u1ECDn model mi\u1EC5n ph\xED m\u1EA1nh nh\u1EA5t \u0111ang ho\u1EA1t \u0111\u1ED9ng tr\xEAn OpenRouter.",
+    envVarName: "OPENROUTER_API_KEY",
+    supportsWebSearch: false,
+    maxChars: 6e4,
+    endpoint: "https://openrouter.ai/api/v1/chat/completions"
+  },
+  {
+    id: "openrouter-nemotron-ultra",
+    label: "Nemotron 3 Ultra 550B",
+    modelName: "nvidia/nemotron-3-ultra-550b-a55b:free",
+    tierLabel: "OpenRouter \xB7 1M ctx Free",
+    description: "NVIDIA 550B mi\u1EC5n ph\xED v\u1EDBi c\u1EEDa s\u1ED5 ng\u1EEF c\u1EA3nh 1M token cho t\xE0i li\u1EC7u d\xE0i.",
+    envVarName: "OPENROUTER_API_KEY",
+    supportsWebSearch: false,
+    maxChars: 1e5,
+    endpoint: "https://openrouter.ai/api/v1/chat/completions"
+  },
+  {
+    id: "mistral-large",
+    label: "Mistral Large Latest",
+    modelName: "mistral-large-latest",
+    tierLabel: "Mistral Studio \xB7 Free mode",
+    description: "M\xF4 h\xECnh flagship c\u1EE7a Mistral Studio \u1EDF ch\u1EBF \u0111\u1ED9 mi\u1EC5n ph\xED.",
+    envVarName: "MISTRAL_API_KEY",
+    supportsWebSearch: false,
+    maxChars: 6e4,
+    endpoint: "https://api.mistral.ai/v1/chat/completions"
+  },
+  {
+    id: "ollama-local",
+    label: "Ollama Local",
+    modelName: "qwen3:8b",
+    tierLabel: "Offline \xB7 Kh\xF4ng c\u1EA7n key",
+    description: "Ch\u1EA1y c\u1EE5c b\u1ED9 ho\xE0n to\xE0n tr\xEAn m\xE1y t\xEDnh c\xE1 nh\xE2n.",
+    envVarName: "OLLAMA_URL",
+    supportsWebSearch: false,
+    maxChars: 45e3
+  }
+];
+var localEnvSnapshot = /* @__PURE__ */ new Map();
+function reloadLocalEnv() {
+  const candidates = [".env", ".env.local"];
+  const foundKeys = /* @__PURE__ */ new Map();
+  for (const file of candidates) {
+    const fullPath = path.resolve(process.cwd(), file);
+    if (!existsSync(fullPath)) continue;
+    try {
+      const content = readFileSync(fullPath, "utf-8");
+      for (const rawLine of content.split(/\r?\n/)) {
+        const line = rawLine.trim();
+        if (!line || line.startsWith("#")) continue;
+        const eqIdx = line.indexOf("=");
+        if (eqIdx <= 0) continue;
+        const key = line.slice(0, eqIdx).trim();
+        let val = line.slice(eqIdx + 1).trim();
+        if (val.startsWith('"') && val.endsWith('"') || val.startsWith("'") && val.endsWith("'")) {
+          val = val.slice(1, -1);
+        }
+        if (key) {
+          foundKeys.set(key, val);
+        }
+      }
+    } catch {
+    }
+  }
+  for (const [key, val] of foundKeys.entries()) {
+    const prev = localEnvSnapshot.get(key);
+    if (process.env[key] === void 0 || process.env[key] === prev || prev !== void 0) {
+      process.env[key] = val;
+      localEnvSnapshot.set(key, val);
+    }
+  }
+}
+function normalizeProviderId(raw) {
+  if (!raw) return "gemini-3.8-flash";
+  const match = PROVIDER_DEFS.find((p) => p.id === raw);
+  return match ? match.id : "gemini-3.8-flash";
+}
+function getKeyForProvider(provider) {
+  if (provider === "ollama-local") {
+    return process.env.OLLAMA_ENABLED === "true" ? "local" : void 0;
+  }
+  const meta = PROVIDER_DEFS.find((p) => p.id === provider);
+  if (!meta) return void 0;
+  if (meta.envVarName === "GEMINI_API_KEY") {
+    const key2 = (process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY || "").trim();
+    return key2 || void 0;
+  }
+  const key = (process.env[meta.envVarName] || "").trim();
+  return key || void 0;
+}
+function listAIProviders() {
+  reloadLocalEnv();
+  const ollamaModel = (process.env.OLLAMA_MODEL || "").trim() || "qwen3:8b";
+  return PROVIDER_DEFS.map((p) => ({
+    id: p.id,
+    label: p.label,
+    modelName: p.id === "ollama-local" ? ollamaModel : p.modelName,
+    tierLabel: p.tierLabel,
+    description: p.description,
+    envVarName: p.envVarName,
+    supportsWebSearch: p.supportsWebSearch,
+    configured: Boolean(getKeyForProvider(p.id))
+  }));
+}
+function requireKeyOrThrow(provider) {
+  const key = getKeyForProvider(provider);
+  if (key) return key;
+  const meta = PROVIDER_DEFS.find((p) => p.id === provider);
+  const envName = meta?.envVarName ?? "GEMINI_API_KEY";
+  throw new Error(
+    `Ch\u01B0a \u0111i\u1EC1n ${envName} trong file .env (th\u01B0 m\u1EE5c reader/.env) ho\u1EB7c Environment Variables tr\xEAn Vercel.`
+  );
+}
+function stripThinkingTags(raw) {
+  return raw.replace(/<think>[\s\S]*?<\/think>/gi, "").trim();
+}
+function formatSingleDocumentBlocks(blocks, maxChars, collectIds) {
+  const lines = [];
+  let totalChars = 0;
+  let truncated = false;
+  for (const blk of blocks) {
+    if (blk.kind === "page-break") continue;
+    let text = (blk.text ?? "").trim();
+    if (blk.kind === "table" && blk.rows && blk.rows.length > 0) {
+      text = blk.rows.slice(0, 40).map((r) => r.filter(Boolean).join(" | ")).filter(Boolean).join("\n");
+    } else if (!text && blk.rows && blk.rows.length > 0) {
+      text = blk.rows.slice(0, 30).map((r) => r.filter(Boolean).join(" | ")).filter(Boolean).join("\n");
+    }
+    if (!text) continue;
+    const entry = `[${blk.id}] ${text}`;
+    if (totalChars + entry.length > maxChars) {
+      const remaining = maxChars - totalChars;
+      if (remaining > 200) {
+        lines.push(`${entry.slice(0, remaining)}...`);
+        collectIds?.add(blk.id);
+      }
+      truncated = true;
+      break;
+    }
+    lines.push(entry);
+    collectIds?.add(blk.id);
+    totalChars += entry.length + 2;
+  }
+  return { body: lines.join("\n\n"), truncated };
+}
+function buildMultiDocumentContext(docs, maxChars) {
+  const validBlockIds = /* @__PURE__ */ new Set();
+  if (docs.length === 1) {
+    const res = formatSingleDocumentBlocks(docs[0].blocks, maxChars, validBlockIds);
+    return {
+      context: `T\xEAn t\xE0i li\u1EC7u: ${docs[0].fileName}
+
+${res.body}`,
+      validBlockIds,
+      truncated: res.truncated
+    };
+  }
+  const perDocBudget = Math.max(4e3, Math.floor(maxChars / docs.length));
+  const sections = [];
+  let anyTruncated = false;
+  docs.forEach((doc, i) => {
+    const res = formatSingleDocumentBlocks(
+      doc.blocks,
+      perDocBudget,
+      i === 0 ? validBlockIds : void 0
+    );
+    if (res.truncated) anyTruncated = true;
+    sections.push(`=== T\xC0I LI\u1EC6U ${i + 1}: ${doc.fileName} ===
+
+${res.body}`);
+  });
+  return {
+    context: sections.join("\n\n---\n\n"),
+    validBlockIds,
+    truncated: anyTruncated
+  };
+}
+function buildConversationPayload(req, groundingMode, supportsWebSearch, context, docCount, truncated) {
+  const truncNote = truncated ? "\n(L\u01B0u \xFD: T\xE0i li\u1EC7u r\u1EA5t d\xE0i n\xEAn n\u1ED9i dung g\u1EEDi ph\xE2n t\xEDch \u0111\xE3 \u0111\u01B0\u1EE3c r\xFAt g\u1ECDn m\u1ED9t ph\u1EA7n.)" : "";
+  if (req.action === "auto-frame") {
+    return {
+      system: 'B\u1EA1n l\xE0 chuy\xEAn gia ph\xE2n t\xEDch t\xE0i li\u1EC7u. Nhi\u1EC7m v\u1EE5: ch\u1ECDn ra 3 \u0111\u1EBFn 8 \u0111o\u1EA1n quan tr\u1ECDng nh\u1EA5t (d\u1EF1a v\xE0o m\xE3 \u0111o\u1EA1n [blk-X] c\xF3 trong t\xE0i li\u1EC7u t\u1EA3i l\xEAn) \u0111\u1EC3 \u0111\xF3ng khung highlight cho ng\u01B0\u1EDDi \u0111\u1ECDc. CH\u1EC8 d\u1EF1a v\xE0o n\u1ED9i dung t\xE0i li\u1EC7u. B\u1EAET BU\u1ED8C ch\u1EC9 tr\u1EA3 v\u1EC1 JSON h\u1EE3p l\u1EC7 theo \u0111\xFAng schema, kh\xF4ng gi\u1EA3i th\xEDch ngo\xE0i JSON: {"summary":"t\xF3m t\u1EAFt ng\u1EAFn 2-3 c\xE2u b\u1EB1ng ti\u1EBFng Vi\u1EC7t","highlights":[{"blockId":"blk-X","reason":"l\xFD do ng\u1EAFn g\u1ECDn d\u01B0\u1EDBi 20 t\u1EEB"}]}',
+      turns: [
+        {
+          role: "user",
+          content: `H\xE3y ph\xE2n t\xEDch t\xE0i li\u1EC7u sau v\xE0 ch\u1ECDn c\xE1c \u0111o\u1EA1n c\u1ED1t l\xF5i nh\u1EA5t c\u1EA7n \u0111\xF3ng khung highlight.${truncNote}
+
+${context}`
+        }
+      ]
+    };
+  }
+  const useWeb = groundingMode === "with-web-sources";
+  const multiDocNote = docCount > 1 ? `Ng\u01B0\u1EDDi d\xF9ng \u0111ang m\u1EDF ${docCount} t\xE0i li\u1EC7u c\xF9ng l\xFAc. Khi tr\u1EA3 l\u1EDDi ho\u1EB7c so s\xE1nh, h\xE3y n\xEAu r\xF5 th\xF4ng tin n\u1EB1m \u1EDF t\xE0i li\u1EC7u n\xE0o.` : "";
+  const systemPrompt = [
+    useWeb ? [
+      "B\u1EA1n l\xE0 tr\u1EE3 l\xFD nghi\xEAn c\u1EE9u v\xE0 \u0111\u1ECDc hi\u1EC3u t\xE0i li\u1EC7u ti\u1EBFng Vi\u1EC7t.",
+      supportsWebSearch ? "T\xE0i li\u1EC7u t\u1EA3i l\xEAn l\xE0 ngu\u1ED3n ng\u1EEF c\u1EA3nh ch\xEDnh; b\u1EA1n \u0111\u01B0\u1EE3c ph\xE9p s\u1EED d\u1EE5ng Google Search \u0111\u1EC3 tra c\u1EE9u v\xE0 \u0111\u1ED1i chi\u1EBFu th\xEAm c\xE1c ngu\u1ED3n uy t\xEDn b\xEAn ngo\xE0i." : "T\xE0i li\u1EC7u t\u1EA3i l\xEAn l\xE0 ngu\u1ED3n ng\u1EEF c\u1EA3nh ch\xEDnh; h\xE3y b\u1ED5 sung b\u1ED1i c\u1EA3nh t\u1EEB ki\u1EBFn th\u1EE9c chuy\xEAn m\xF4n \u0111\xE1ng tin c\u1EADy khi c\u1EA7n, v\xE0 l\u01B0u \xFD r\u1EB1ng model n\xE0y kh\xF4ng t\u1EF1 truy c\u1EADp web tr\u1EF1c ti\u1EBFp.",
+      "\u01AFu ti\xEAn ngu\u1ED3n ch\xEDnh th\u1EE9c nh\u01B0 c\u1ED5ng th\xF4ng tin ch\xEDnh ph\u1EE7, v\u0103n b\u1EA3n quy ph\u1EA1m ph\xE1p lu\u1EADt, chu\u1EA9n m\u1EF1c ngh\u1EC1 nghi\u1EC7p ho\u1EB7c t\u1ED5 ch\u1EE9c h\u1ECDc thu\u1EADt.",
+      "Tr\xECnh b\xE0y m\u1EA1ch l\u1EA1c, ng\u1EAFn g\u1ECDn b\u1EB1ng ti\u1EBFng Vi\u1EC7t (\u01B0u ti\xEAn g\u1EA1ch \u0111\u1EA7u d\xF2ng). Ph\xE2n t\xE1ch r\xF5 ph\u1EA7n **T\u1EEB t\xE0i li\u1EC7u** v\xE0 ph\u1EA7n **T\u1EEB ngu\u1ED3n uy t\xEDn b\xEAn ngo\xE0i**."
+    ].join(" ") : [
+      "B\u1EA1n l\xE0 tr\u1EE3 l\xFD \u0111\u1ECDc hi\u1EC3u t\xE0i li\u1EC7u ti\u1EBFng Vi\u1EC7t ho\u1EA1t \u0111\u1ED9ng nghi\xEAm ng\u1EB7t \u1EDF ch\u1EBF \u0111\u1ED9 N\u1ED8I B\u1ED8 T\xC0I LI\u1EC6U.",
+      "CH\u1EC8 \u0111\u01B0\u1EE3c tr\u1EA3 l\u1EDDi d\u1EF1a tr\xEAn th\xF4ng tin xu\u1EA5t hi\u1EC7n tr\u1EF1c ti\u1EBFp trong n\u1ED9i dung t\xE0i li\u1EC7u t\u1EA3i l\xEAn. Tuy\u1EC7t \u0111\u1ED1i KH\xD4NG s\u1EED d\u1EE5ng ki\u1EBFn th\u1EE9c b\xEAn ngo\xE0i hay suy di\u1EC5n th\xEAm ngo\xE0i v\u0103n b\u1EA3n.",
+      'N\u1EBFu t\xE0i li\u1EC7u kh\xF4ng \u0111\u1EC1 c\u1EADp ho\u1EB7c kh\xF4ng \u0111\u1EE7 c\u0103n c\u1EE9 \u0111\u1EC3 tr\u1EA3 l\u1EDDi, h\xE3y n\xEAu r\xF5: "T\xE0i li\u1EC7u t\u1EA3i l\xEAn kh\xF4ng \u0111\u1EC1 c\u1EADp \u0111\u1EBFn th\xF4ng tin n\xE0y." v\xE0 g\u1EE3i \xFD ng\u01B0\u1EDDi d\xF9ng b\u1EADt ch\u1EBF \u0111\u1ED9 "K\xE8m ngu\u1ED3n uy t\xEDn" n\u1EBFu c\u1EA7n tra c\u1EE9u th\xEAm b\xEAn ngo\xE0i.',
+      "Tr\u1EA3 l\u1EDDi tr\u1EF1c ti\u1EBFp v\xE0o tr\u1ECDng t\xE2m, ng\u1EAFn g\u1ECDn, d\xF9ng g\u1EA1ch \u0111\u1EA7u d\xF2ng r\xF5 r\xE0ng, d\u1EC5 \u0111\u1ECDc."
+    ].join(" "),
+    multiDocNote
+  ].filter(Boolean).join(" ");
+  let currentUserMsg;
+  if (req.action === "summarize") {
+    const webClause = useWeb ? " \u0110\u1ED3ng th\u1EDDi ki\u1EC3m ch\u1EE9ng v\xE0 b\u1ED5 sung b\u1ED1i c\u1EA3nh t\u1EEB ngu\u1ED3n uy t\xEDn n\u1EBFu c\u1EA7n thi\u1EBFt." : "";
+    currentUserMsg = `H\xE3y t\xF3m t\u1EAFt c\xE1c \u0111i\u1EC3m ch\xEDnh c\u1ED1t l\xF5i, m\u1EE5c ti\xEAu/k\u1EBFt lu\u1EADn v\xE0 c\xE1c l\u01B0u \xFD quan tr\u1ECDng c\u1EE7a t\xE0i li\u1EC7u b\u1EB1ng ti\u1EBFng Vi\u1EC7t.${webClause}`;
+  } else if (req.action === "explain-selection") {
+    const selected = (req.selectedText ?? "").trim();
+    const webClause = useWeb ? " C\xF3 th\u1EC3 tra c\u1EE9u th\xEAm v\u0103n b\u1EA3n/ngu\u1ED3n uy t\xEDn \u0111\u1EC3 l\xE0m r\xF5 thu\u1EADt ng\u1EEF ho\u1EB7c c\u0103n c\u1EE9 li\xEAn quan." : "";
+    currentUserMsg = `H\xE3y gi\u1EA3i th\xEDch ng\u1EAFn g\u1ECDn, d\u1EC5 hi\u1EC3u \u0111o\u1EA1n tr\xEDch sau trong ng\u1EEF c\u1EA3nh c\u1EE7a t\xE0i li\u1EC7u, n\xEAu r\xF5 \xFD ngh\u0129a ch\xEDnh v\xE0 \u0111i\u1EC3m c\u1EA7n l\u01B0u \xFD.${webClause}
+
+\u0110O\u1EA0N TR\xCDCH:
+"${selected}"`;
+  } else {
+    currentUserMsg = (req.question ?? "").trim() || "H\xE3y n\xEAu nh\u1EEFng \u0111i\u1EC3m quan tr\u1ECDng nh\u1EA5t c\u1EE7a t\xE0i li\u1EC7u n\xE0y.";
+  }
+  const sanitizedHistory = (req.history ?? []).filter(
+    (h) => (h.role === "user" || h.role === "assistant") && typeof h.content === "string" && h.content.trim().length > 0
+  ).slice(-10).map((h) => ({
+    role: h.role,
+    content: h.content.trim().slice(0, 2200)
+  }));
+  if (sanitizedHistory.length === 0) {
+    return {
+      system: systemPrompt,
+      turns: [
+        {
+          role: "user",
+          content: `${currentUserMsg}${truncNote}
+
+N\u1ED8I DUNG T\xC0I LI\u1EC6U:
+${context}`
+        }
+      ]
+    };
+  }
+  const turns = [
+    {
+      role: "user",
+      content: `\u0110\xE2y l\xE0 n\u1ED9i dung t\xE0i li\u1EC7u tham chi\u1EBFu cho cu\u1ED9c h\u1ED9i tho\u1EA1i n\xE0y:${truncNote}
+
+${context}`
+    },
+    {
+      role: "assistant",
+      content: "T\xF4i \u0111\xE3 \u0111\u1ECDc xong t\xE0i li\u1EC7u. B\u1EA1n c\u1EA7n h\u1ECFi hay ph\xE2n t\xEDch n\u1ED9i dung n\xE0o?"
+    },
+    ...sanitizedHistory,
+    {
+      role: "user",
+      content: currentUserMsg
+    }
+  ];
+  return { system: systemPrompt, turns };
+}
+function parseAutoFrameResponse(rawText, validBlockIds) {
+  const cleaned = stripThinkingTags(rawText);
+  const fenceMatch = cleaned.match(/```(?:json)?\s*([\s\S]*?)```/i);
+  const candidate = fenceMatch ? fenceMatch[1].trim() : cleaned;
+  const jsonStart = candidate.indexOf("{");
+  const jsonEnd = candidate.lastIndexOf("}");
+  if (jsonStart >= 0 && jsonEnd > jsonStart) {
+    try {
+      const parsed = JSON.parse(candidate.slice(jsonStart, jsonEnd + 1));
+      const summary = typeof parsed.summary === "string" && parsed.summary.trim() ? parsed.summary.trim() : "\u0110\xE3 t\u1EF1 \u0111\u1ED9ng ch\u1ECDn v\xE0 \u0111\xF3ng khung c\xE1c \u0111o\u1EA1n tr\u1ECDng t\xE2m trong t\xE0i li\u1EC7u.";
+      const suggestedFrames = [];
+      if (Array.isArray(parsed.highlights)) {
+        for (const item of parsed.highlights) {
+          if (item && typeof item === "object") {
+            const obj = item;
+            const rawId = typeof obj.blockId === "string" ? obj.blockId.replace(/^\[|\]$/g, "").trim() : "";
+            if (rawId && validBlockIds.has(rawId)) {
+              suggestedFrames.push({
+                blockId: rawId,
+                reason: typeof obj.reason === "string" ? obj.reason.trim() : "\u0110i\u1EC3m ch\xEDnh do AI ch\u1ECDn"
+              });
+            }
+          }
+        }
+      }
+      return { answer: summary, suggestedFrames };
+    } catch {
+    }
+  }
+  return { answer: cleaned, suggestedFrames: [] };
+}
+function extractGroundingSources(groundingMetadata) {
+  const seen = /* @__PURE__ */ new Set();
+  const sources = [];
+  for (const chunk of groundingMetadata?.groundingChunks ?? []) {
+    const uri = (chunk.web?.uri ?? "").trim();
+    if (!uri || seen.has(uri)) continue;
+    if (!/^https?:\/\//i.test(uri)) continue;
+    seen.add(uri);
+    let title = (chunk.web?.title ?? "").trim();
+    if (!title) {
+      try {
+        title = new URL(uri).hostname;
+      } catch {
+        title = uri;
+      }
+    }
+    sources.push({ title, uri });
+  }
+  const searchQueries = (groundingMetadata?.webSearchQueries ?? []).map((q) => q.trim()).filter(Boolean);
+  return { sources, searchQueries };
+}
+function toGeminiContents(turns) {
+  return turns.map((t) => ({
+    role: t.role === "assistant" ? "model" : "user",
+    parts: [{ text: t.content }]
+  }));
+}
+function toOpenAIMessages(system, turns) {
+  return [
+    { role: "system", content: system },
+    ...turns.map((t) => ({ role: t.role, content: t.content }))
+  ];
+}
+async function callGemini(model, apiKey, system, turns, useGoogleSearch) {
+  const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`;
+  const payload = {
+    systemInstruction: { parts: [{ text: system }] },
+    contents: toGeminiContents(turns),
+    generationConfig: { temperature: useGoogleSearch ? 0.25 : 0.15 }
+  };
+  if (useGoogleSearch) {
+    payload.tools = [{ google_search: {} }];
+  }
+  const res = await fetch(url, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload)
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    if (res.status === 400 || res.status === 401 || res.status === 403) {
+      throw new Error(
+        `Gemini API (${model}) t\u1EEB ch\u1ED1i y\xEAu c\u1EA7u (${data.error?.message ?? res.status}). Ki\u1EC3m tra l\u1EA1i GEMINI_API_KEY.`
+      );
+    }
+    if (res.status === 429) {
+      throw new Error(
+        "Gemini \u0111ang t\u1EA1m ch\u1EA1m gi\u1EDBi h\u1EA1n l\u01B0\u1EE3t g\u1ECDi (rate limit). H\xE3y th\u1EED \u0111\u1EE3i \xEDt gi\xE2y ho\u1EB7c \u0111\u1ED5i model kh\xE1c."
+      );
+    }
+    throw new Error(
+      `L\u1ED7i g\u1ECDi Gemini (${res.status}): ${data.error?.message ?? "Kh\xF4ng r\xF5 nguy\xEAn nh\xE2n"}`
+    );
+  }
+  const candidate = data.candidates?.[0];
+  const text = candidate?.content?.parts?.map((p) => p.text ?? "").join("").trim() ?? "";
+  if (!text) {
+    throw new Error("Gemini kh\xF4ng tr\u1EA3 v\u1EC1 n\u1ED9i dung ph\xE2n t\xEDch.");
+  }
+  const { sources, searchQueries } = useGoogleSearch ? extractGroundingSources(candidate?.groundingMetadata) : { sources: [], searchQueries: [] };
+  return { text, modelUsed: model, sources, searchQueries };
+}
+async function streamGemini(model, apiKey, system, turns, useGoogleSearch, onDelta) {
+  const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:streamGenerateContent?alt=sse&key=${encodeURIComponent(apiKey)}`;
+  const payload = {
+    systemInstruction: { parts: [{ text: system }] },
+    contents: toGeminiContents(turns),
+    generationConfig: { temperature: useGoogleSearch ? 0.25 : 0.15 }
+  };
+  if (useGoogleSearch) {
+    payload.tools = [{ google_search: {} }];
+  }
+  const res = await fetch(url, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload)
+  });
+  if (!res.ok || !res.body) {
+    const errData = await res.json().catch(() => ({}));
+    if (res.status === 429) {
+      throw new Error(
+        "Gemini \u0111ang t\u1EA1m ch\u1EA1m gi\u1EDBi h\u1EA1n l\u01B0\u1EE3t g\u1ECDi (rate limit). H\xE3y th\u1EED \u0111\u1EE3i \xEDt gi\xE2y r\u1ED3i th\u1EED l\u1EA1i."
+      );
+    }
+    throw new Error(
+      `L\u1ED7i g\u1ECDi Gemini (${res.status}): ${errData.error?.message ?? "Kh\xF4ng r\xF5 nguy\xEAn nh\xE2n"}`
+    );
+  }
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder("utf-8");
+  let buffer = "";
+  let fullText = "";
+  const allSources = /* @__PURE__ */ new Map();
+  const allQueries = /* @__PURE__ */ new Set();
+  while (true) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    const lines = buffer.split(/\r?\n/);
+    buffer = lines.pop() ?? "";
+    for (const rawLine of lines) {
+      const line = rawLine.trim();
+      if (!line.startsWith("data:")) continue;
+      const jsonStr = line.slice(5).trim();
+      if (!jsonStr || jsonStr === "[DONE]") continue;
+      try {
+        const parsed = JSON.parse(jsonStr);
+        const candidate = parsed.candidates?.[0];
+        const delta = candidate?.content?.parts?.map((p) => p.text ?? "").join("") ?? "";
+        if (delta) {
+          fullText += delta;
+          onDelta(delta);
+        }
+        if (useGoogleSearch && candidate?.groundingMetadata) {
+          const { sources, searchQueries } = extractGroundingSources(
+            candidate.groundingMetadata
+          );
+          for (const s of sources) allSources.set(s.uri, s);
+          for (const q of searchQueries) allQueries.add(q);
+        }
+      } catch {
+      }
+    }
+  }
+  if (!fullText.trim()) {
+    throw new Error("Gemini kh\xF4ng tr\u1EA3 v\u1EC1 n\u1ED9i dung ph\xE2n t\xEDch.");
+  }
+  return {
+    text: fullText.trim(),
+    modelUsed: model,
+    sources: Array.from(allSources.values()),
+    searchQueries: Array.from(allQueries.values())
+  };
+}
+var ThinkTagStreamFilter = class {
+  insideThink = false;
+  carry = "";
+  push(chunk) {
+    const input = this.carry + chunk;
+    this.carry = "";
+    let out = "";
+    let idx = 0;
+    while (idx < input.length) {
+      if (!this.insideThink) {
+        const openIdx = input.indexOf("<think>", idx);
+        if (openIdx === -1) {
+          const partial = input.lastIndexOf("<");
+          if (partial >= idx && "<think>".startsWith(input.slice(partial))) {
+            out += input.slice(idx, partial);
+            this.carry = input.slice(partial);
+          } else {
+            out += input.slice(idx);
+          }
+          break;
+        }
+        out += input.slice(idx, openIdx);
+        this.insideThink = true;
+        idx = openIdx + 7;
+      } else {
+        const closeIdx = input.indexOf("</think>", idx);
+        if (closeIdx === -1) {
+          const partial = input.lastIndexOf("<");
+          if (partial >= idx && "</think>".startsWith(input.slice(partial))) {
+            this.carry = input.slice(partial);
+          }
+          break;
+        }
+        this.insideThink = false;
+        idx = closeIdx + 8;
+      }
+    }
+    return out;
+  }
+  flush() {
+    if (this.insideThink) return "";
+    const rem = this.carry;
+    this.carry = "";
+    return rem;
+  }
+};
+async function callOpenAICompatible(opts) {
+  const res = await fetch(opts.endpoint, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${opts.apiKey}`,
+      ...opts.extraHeaders ?? {}
+    },
+    body: JSON.stringify({
+      model: opts.model,
+      messages: toOpenAIMessages(opts.system, opts.turns),
+      temperature: 0.2
+    })
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    if (res.status === 401 || res.status === 403) {
+      throw new Error(
+        `${opts.providerLabel} t\u1EEB ch\u1ED1i API key (${data.error?.message ?? res.status}). Ki\u1EC3m tra l\u1EA1i ${opts.envVarName}.`
+      );
+    }
+    if (res.status === 429) {
+      throw new Error(
+        `${opts.providerLabel} \u0111ang t\u1EA1m ch\u1EA1m gi\u1EDBi h\u1EA1n l\u01B0\u1EE3t g\u1ECDi mi\u1EC5n ph\xED. H\xE3y th\u1EED l\u1EA1i sau ho\u1EB7c \u0111\u1ED5i model kh\xE1c.`
+      );
+    }
+    throw new Error(
+      `L\u1ED7i ${opts.providerLabel} (${res.status}): ${data.error?.message ?? "Kh\xF4ng r\xF5 nguy\xEAn nh\xE2n"}`
+    );
+  }
+  const text = stripThinkingTags(data.choices?.[0]?.message?.content ?? "");
+  if (!text) {
+    throw new Error(`${opts.providerLabel} kh\xF4ng tr\u1EA3 v\u1EC1 n\u1ED9i dung.`);
+  }
+  return {
+    text,
+    modelUsed: data.model || opts.model,
+    sources: [],
+    searchQueries: []
+  };
+}
+async function streamOpenAICompatible(opts) {
+  const res = await fetch(opts.endpoint, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${opts.apiKey}`,
+      ...opts.extraHeaders ?? {}
+    },
+    body: JSON.stringify({
+      model: opts.model,
+      stream: true,
+      messages: toOpenAIMessages(opts.system, opts.turns),
+      temperature: 0.2
+    })
+  });
+  if (!res.ok || !res.body) {
+    const errData = await res.json().catch(() => ({}));
+    throw new Error(
+      `L\u1ED7i ${opts.providerLabel} (${res.status}): ${errData.error?.message ?? "Kh\xF4ng r\xF5 nguy\xEAn nh\xE2n"}`
+    );
+  }
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder("utf-8");
+  const filter = new ThinkTagStreamFilter();
+  let buffer = "";
+  let fullText = "";
+  let modelUsed = opts.model;
+  while (true) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    const lines = buffer.split(/\r?\n/);
+    buffer = lines.pop() ?? "";
+    for (const rawLine of lines) {
+      const line = rawLine.trim();
+      if (!line.startsWith("data:")) continue;
+      const jsonStr = line.slice(5).trim();
+      if (!jsonStr || jsonStr === "[DONE]") continue;
+      try {
+        const parsed = JSON.parse(jsonStr);
+        if (parsed.model) modelUsed = parsed.model;
+        const rawDelta = parsed.choices?.[0]?.delta?.content ?? "";
+        if (rawDelta) {
+          const cleanDelta = filter.push(rawDelta);
+          if (cleanDelta) {
+            fullText += cleanDelta;
+            opts.onDelta(cleanDelta);
+          }
+        }
+      } catch {
+      }
+    }
+  }
+  const tail = filter.flush();
+  if (tail) {
+    fullText += tail;
+    opts.onDelta(tail);
+  }
+  if (!fullText.trim()) {
+    throw new Error(`${opts.providerLabel} kh\xF4ng tr\u1EA3 v\u1EC1 n\u1ED9i dung.`);
+  }
+  return { text: fullText.trim(), modelUsed, sources: [], searchQueries: [] };
+}
+async function callOllamaLocal(system, turns, onDelta) {
+  const baseUrl = (process.env.OLLAMA_URL?.trim() || "http://localhost:11434").replace(/\/+$/, "");
+  const model = process.env.OLLAMA_MODEL?.trim() || "qwen3:8b";
+  const streaming = Boolean(onDelta);
+  let res;
+  try {
+    res = await fetch(`${baseUrl}/api/chat`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        model,
+        stream: streaming,
+        messages: toOpenAIMessages(system, turns)
+      })
+    });
+  } catch {
+    throw new Error(
+      `Kh\xF4ng k\u1EBFt n\u1ED1i \u0111\u01B0\u1EE3c Ollama t\u1EA1i ${baseUrl}. H\xE3y \u0111\u1EA3m b\u1EA3o Ollama \u0111ang ch\u1EA1y tr\xEAn m\xE1y (l\u1EC7nh: ollama run ${model}).`
+    );
+  }
+  if (!res.ok) {
+    const data = await res.json().catch(() => ({}));
+    throw new Error(
+      `L\u1ED7i Ollama (${res.status}): ${data.error ?? `H\xE3y ki\u1EC3m tra \u0111\xE3 t\u1EA3i model "${model}" b\u1EB1ng l\u1EC7nh: ollama pull ${model}`}`
+    );
+  }
+  if (!streaming || !res.body) {
+    const data = await res.json().catch(() => ({}));
+    const text = stripThinkingTags(data.message?.content ?? "");
+    if (!text) throw new Error("Ollama kh\xF4ng tr\u1EA3 v\u1EC1 n\u1ED9i dung.");
+    return { text, modelUsed: `ollama/${model}`, sources: [], searchQueries: [] };
+  }
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder("utf-8");
+  const filter = new ThinkTagStreamFilter();
+  let buffer = "";
+  let fullText = "";
+  while (true) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    const lines = buffer.split(/\r?\n/);
+    buffer = lines.pop() ?? "";
+    for (const rawLine of lines) {
+      const line = rawLine.trim();
+      if (!line) continue;
+      try {
+        const parsed = JSON.parse(line);
+        const rawDelta = parsed.message?.content ?? "";
+        if (rawDelta) {
+          const clean = filter.push(rawDelta);
+          if (clean) {
+            fullText += clean;
+            onDelta?.(clean);
+          }
+        }
+      } catch {
+      }
+    }
+  }
+  const tail = filter.flush();
+  if (tail) {
+    fullText += tail;
+    onDelta?.(tail);
+  }
+  if (!fullText.trim()) throw new Error("Ollama kh\xF4ng tr\u1EA3 v\u1EC1 n\u1ED9i dung.");
+  return { text: fullText.trim(), modelUsed: `ollama/${model}`, sources: [], searchQueries: [] };
+}
+function prepareAnalysis(req) {
+  reloadLocalEnv();
+  const providerId = normalizeProviderId(req.provider);
+  const meta = PROVIDER_DEFS.find((p) => p.id === providerId) ?? PROVIDER_DEFS[0];
+  const groundingMode = req.action === "auto-frame" ? "internal-only" : req.groundingMode === "with-web-sources" ? "with-web-sources" : "internal-only";
+  const docList = Array.isArray(req.documents) && req.documents.length > 0 ? req.documents : [req.document];
+  const { context, validBlockIds, truncated } = buildMultiDocumentContext(
+    docList,
+    meta.maxChars
+  );
+  const { system, turns } = buildConversationPayload(
+    req,
+    groundingMode,
+    meta.supportsWebSearch,
+    context,
+    docList.length,
+    truncated
+  );
+  const useGoogleSearch = groundingMode === "with-web-sources" && meta.supportsWebSearch;
+  return { providerId, meta, groundingMode, validBlockIds, system, turns, useGoogleSearch };
+}
+async function analyzeWithAI(req) {
+  const {
+    providerId,
+    meta,
+    groundingMode,
+    validBlockIds,
+    system,
+    turns,
+    useGoogleSearch
+  } = prepareAnalysis(req);
+  let rawResult;
+  if (providerId === "gemini-3.8-flash" || providerId === "gemini-4-hydrogen" || providerId === "gemini-3.5-flash-lite") {
+    const apiKey = requireKeyOrThrow(providerId);
+    rawResult = await callGemini(meta.modelName, apiKey, system, turns, useGoogleSearch);
+  } else if (providerId === "ollama-local") {
+    rawResult = await callOllamaLocal(system, turns);
+  } else {
+    const apiKey = requireKeyOrThrow(providerId);
+    const isOpenRouter = providerId === "openrouter-free" || providerId === "openrouter-nemotron-ultra";
+    rawResult = await callOpenAICompatible({
+      endpoint: meta.endpoint,
+      apiKey,
+      model: meta.modelName,
+      envVarName: meta.envVarName,
+      providerLabel: meta.label,
+      extraHeaders: isOpenRouter ? {
+        "HTTP-Referer": "http://localhost:5173",
+        "X-Title": "DocLens Reader"
+      } : void 0,
+      system,
+      turns
+    });
+  }
+  if (req.action === "auto-frame") {
+    const parsed = parseAutoFrameResponse(rawResult.text, validBlockIds);
+    return {
+      answer: parsed.answer,
+      suggestedFrames: parsed.suggestedFrames,
+      sources: [],
+      searchQueries: [],
+      groundingMode,
+      modelUsed: rawResult.modelUsed,
+      provider: providerId
+    };
+  }
+  return {
+    answer: rawResult.text,
+    sources: rawResult.sources,
+    searchQueries: rawResult.searchQueries,
+    groundingMode,
+    modelUsed: rawResult.modelUsed,
+    provider: providerId
+  };
+}
+async function analyzeWithAIStream(req, onDelta) {
+  if (req.action === "auto-frame") {
+    const res = await analyzeWithAI(req);
+    onDelta(res.answer);
+    return res;
+  }
+  const {
+    providerId,
+    meta,
+    groundingMode,
+    system,
+    turns,
+    useGoogleSearch
+  } = prepareAnalysis(req);
+  let rawResult;
+  if (providerId === "gemini-3.8-flash" || providerId === "gemini-4-hydrogen" || providerId === "gemini-3.5-flash-lite") {
+    const apiKey = requireKeyOrThrow(providerId);
+    rawResult = await streamGemini(
+      meta.modelName,
+      apiKey,
+      system,
+      turns,
+      useGoogleSearch,
+      onDelta
+    );
+  } else if (providerId === "ollama-local") {
+    rawResult = await callOllamaLocal(system, turns, onDelta);
+  } else {
+    const apiKey = requireKeyOrThrow(providerId);
+    const isOpenRouter = providerId === "openrouter-free" || providerId === "openrouter-nemotron-ultra";
+    rawResult = await streamOpenAICompatible({
+      endpoint: meta.endpoint,
+      apiKey,
+      model: meta.modelName,
+      envVarName: meta.envVarName,
+      providerLabel: meta.label,
+      extraHeaders: isOpenRouter ? {
+        "HTTP-Referer": "http://localhost:5173",
+        "X-Title": "DocLens Reader"
+      } : void 0,
+      system,
+      turns,
+      onDelta
+    });
+  }
+  return {
+    answer: rawResult.text,
+    sources: rawResult.sources,
+    searchQueries: rawResult.searchQueries,
+    groundingMode,
+    modelUsed: rawResult.modelUsed,
+    provider: providerId
+  };
+}
+
+// server/ai/visionOcr.ts
+var VISION_MODEL = "gemini-3.8-flash";
+var MAX_VISION_BYTES = 18 * 1024 * 1024;
+function isGeminiVisionAvailable() {
+  reloadLocalEnv();
+  return Boolean((process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY || "").trim());
+}
+async function extractWithGeminiVision(buffer, mimeType, fileName) {
+  reloadLocalEnv();
+  const apiKey = (process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY || "").trim();
+  if (!apiKey) {
+    throw new Error(
+      "C\u1EA7n c\xF3 GEMINI_API_KEY (trong file .env ho\u1EB7c Environment Variables) \u0111\u1EC3 \u0111\u1ECDc \u1EA3nh ch\u1EE5p / PDF scan b\u1EB1ng AI Vision."
+    );
+  }
+  if (buffer.length > MAX_VISION_BYTES) {
+    throw new Error(
+      `File "${fileName}" v\u01B0\u1EE3t qu\xE1 18 MB n\xEAn kh\xF4ng th\u1EC3 g\u1EEDi tr\u1EF1c ti\u1EBFp qua AI Vision OCR.`
+    );
+  }
+  const prompt = [
+    "B\u1EA1n l\xE0 h\u1EC7 th\u1ED1ng OCR v\xE0 chu\u1EA9n h\xF3a t\xE0i li\u1EC7u ti\u1EBFng Vi\u1EC7t sang Markdown/Word c\xF3 \u0111\u1ED9 ch\xEDnh x\xE1c cao.",
+    "H\xE3y tr\xEDch xu\u1EA5t TO\xC0N B\u1ED8 n\u1ED9i dung trong t\xE0i li\u1EC7u/\u1EA3nh \u0111\xEDnh k\xE8m theo \u0111\xFAng th\u1EE9 t\u1EF1 \u0111\u1ECDc, tu\xE2n th\u1EE7 nghi\xEAm ng\u1EB7t:",
+    "1. Gi\u1EEF ch\xEDnh x\xE1c tuy\u1EC7t \u0111\u1ED1i d\u1EA5u ti\u1EBFng Vi\u1EC7t, s\u1ED1 th\u1EE9 t\u1EF1, m\xE3 \u0111\u1EC1, ti\xEAu \u0111\u1EC1 l\u1EDBn (#, ##, ###) v\xE0 g\u1EA1ch \u0111\u1EA7u d\xF2ng (- ).",
+    "2. M\u1ECDi b\u1EA3ng bi\u1EC3u (nh\u01B0 b\u1EA3ng \u0111\xE1p \xE1n C\xE2u 1..10, b\u1EA3ng s\u1ED1 li\u1EC7u, bi\u1EC3u m\u1EABu) B\u1EAET BU\u1ED8C tr\xECnh b\xE0y b\u1EB1ng b\u1EA3ng Markdown chu\u1EA9n d\xF9ng d\u1EA5u | (v\xED d\u1EE5: | C\xE2u 1 | C\xE2u 2 | ... v\xE0 d\xF2ng ph\xE2n c\xE1ch | --- | --- |).",
+    "3. M\u1ECDi c\xF4ng th\u1EE9c To\xE1n, V\u1EADt l\xFD, H\xF3a h\u1ECDc ph\u1EA3i vi\u1EBFt b\u1EB1ng k\xFD t\u1EF1 Unicode d\u1EC5 \u0111\u1ECDc tr\u1EF1c ti\u1EBFp trong Word (v\xED d\u1EE5: H\u2082SO\u2084, Fe\u2082O\u2083, x\xB2 + 2x - 3 = 0, \u2192, \u21CC, \u2265, \u2264, \xB1, \u221A, \u0394, \u03B1, \u03B2, \xB0C), KH\xD4NG vi\u1EBFt c\xFA ph\xE1p LaTeX th\xF4 c\xF3 d\u1EA5u \\ ho\u1EB7c $$.",
+    '4. N\u1EBFu t\xE0i li\u1EC7u c\xF3 nhi\u1EC1u trang, ch\xE8n m\u1ED9t d\xF2ng ri\xEAng "Trang 2", "Trang 3"... gi\u1EEFa c\xE1c trang.',
+    "5. KH\xD4NG th\xEAm l\u1EDDi ch\xE0o, l\u1EDDi gi\u1EA3i th\xEDch hay nh\u1EADn x\xE9t \u2014 ch\u1EC9 tr\u1EA3 v\u1EC1 n\u1ED9i dung \u0111\xE3 tr\xEDch xu\u1EA5t."
+  ].join("\n");
+  const url = `https://generativelanguage.googleapis.com/v1beta/models/${VISION_MODEL}:generateContent?key=${encodeURIComponent(apiKey)}`;
+  const res = await fetch(url, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      contents: [
+        {
+          role: "user",
+          parts: [
+            { text: prompt },
+            {
+              inlineData: {
+                mimeType,
+                data: buffer.toString("base64")
+              }
+            }
+          ]
+        }
+      ],
+      generationConfig: { temperature: 0.1 }
+    })
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(
+      `Gemini Vision OCR l\u1ED7i (${res.status}): ${data.error?.message ?? "Kh\xF4ng r\xF5 nguy\xEAn nh\xE2n"}`
+    );
+  }
+  const text = data.candidates?.[0]?.content?.parts?.map((p) => p.text ?? "").join("").trim() ?? "";
+  if (!text) {
+    throw new Error("Gemini Vision kh\xF4ng tr\xEDch xu\u1EA5t \u0111\u01B0\u1EE3c v\u0103n b\u1EA3n t\u1EEB file n\xE0y.");
+  }
+  const fenced = text.match(/^```(?:markdown|md)?\s*([\s\S]*?)```$/i);
+  return fenced ? fenced[1].trim() : text;
+}
+
 // server/parsers/documentParser.ts
 var execFileAsync = promisify(execFile);
 function stripHtmlTags(html) {
@@ -409,6 +1331,20 @@ function parseHtmlToBlocks(html) {
   }
   return blocks;
 }
+function parseMarkdownPipeRow(line) {
+  const trimmed = line.trim();
+  if (!trimmed.includes("|")) return null;
+  const pipeCount = (trimmed.match(/\|/g) ?? []).length;
+  if (pipeCount < 2) return null;
+  let inner = trimmed;
+  if (inner.startsWith("|")) inner = inner.slice(1);
+  if (inner.endsWith("|")) inner = inner.slice(0, -1);
+  const cells = inner.split("|").map((c) => c.trim());
+  return cells.length >= 2 ? cells : null;
+}
+function isMarkdownTableSeparator(cells) {
+  return cells.every((c) => /^:?-{2,}:?$/.test(c.trim()) || c.trim() === "");
+}
 function parsePlainTextToBlocks(rawText) {
   const blocks = [];
   let idx = 0;
@@ -453,6 +1389,9 @@ function parsePlainTextToBlocks(rawText) {
             continue;
           }
         }
+        if (nextLine && parseMarkdownPipeRow(nextLine)) {
+          continue;
+        }
         flushTable();
       }
       continue;
@@ -479,6 +1418,16 @@ function parsePlainTextToBlocks(rawText) {
         text: `Trang ${standalonePageLabel[1]}`
       });
       continue;
+    }
+    const pipeCells = parseMarkdownPipeRow(cleanedLine);
+    if (pipeCells) {
+      if (isMarkdownTableSeparator(pipeCells)) {
+        continue;
+      }
+      if (pipeCells.filter(Boolean).length >= 2) {
+        tableAccumulator.push(pipeCells);
+        continue;
+      }
     }
     if (rawLine.includes("	")) {
       const cells = rawLine.split("	").map((c) => c.replace(/[\x00-\x1F]/g, " ").trim());
@@ -721,18 +1670,33 @@ function parseRtfText(rawRtf) {
   const stripped = rawRtf.replace(/\\par[d]?/g, "\n").replace(/\\tab/g, "	").replace(/\\'([0-9a-fA-F]{2})/g, (_, hex) => String.fromCharCode(Number.parseInt(hex, 16))).replace(/\\[a-z]+-?\d*\s?/gi, "").replace(/[{}]/g, "");
   return parsePlainTextToBlocks(stripped);
 }
-async function parseDocumentFromPath(filePath, originalName) {
+var IMAGE_MIME_BY_EXT = {
+  ".png": "image/png",
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".webp": "image/webp"
+};
+async function parseDocumentFromPath(filePath, originalName, options) {
   const stat = await fs.stat(filePath);
-  const fileName = originalName ?? path.basename(filePath);
+  const fileName = originalName ?? path2.basename(filePath);
   const lowerName = fileName.toLowerCase();
-  let ext = path.extname(lowerName);
+  let ext = path2.extname(lowerName);
   if (!ext && lowerName.includes(".")) {
     ext = `.${lowerName.split(".").pop()}`;
   }
   const buffer = await fs.readFile(filePath);
   let rawBlocks = [];
   let sheetNames;
-  if (ext === ".docx") {
+  let ocrUsed = false;
+  if (ext in IMAGE_MIME_BY_EXT) {
+    const markdown = await extractWithGeminiVision(
+      buffer,
+      IMAGE_MIME_BY_EXT[ext],
+      fileName
+    );
+    rawBlocks = parsePlainTextToBlocks(markdown);
+    ocrUsed = true;
+  } else if (ext === ".docx") {
     rawBlocks = await parseDocxBuffer(buffer);
   } else if (ext === ".doc") {
     const magicHex = buffer.subarray(0, 4).toString("hex");
@@ -749,7 +1713,36 @@ async function parseDocumentFromPath(filePath, originalName) {
     rawBlocks = res.blocks;
     sheetNames = res.sheetNames;
   } else if (ext === ".pdf") {
-    rawBlocks = await parsePdfFile(filePath, buffer);
+    if (options?.forceVisionOcr) {
+      const markdown = await extractWithGeminiVision(
+        buffer,
+        "application/pdf",
+        fileName
+      );
+      rawBlocks = parsePlainTextToBlocks(markdown);
+      ocrUsed = true;
+    } else {
+      rawBlocks = await parsePdfFile(filePath, buffer);
+      const extractedWords = rawBlocks.reduce(
+        (sum, b) => sum + (b.text ? b.text.trim().split(/\s+/).filter(Boolean).length : 0),
+        0
+      );
+      if (extractedWords < 25 && buffer.length <= 18 * 1024 * 1024 && isGeminiVisionAvailable()) {
+        try {
+          const markdown = await extractWithGeminiVision(
+            buffer,
+            "application/pdf",
+            fileName
+          );
+          const ocrBlocks = parsePlainTextToBlocks(markdown);
+          if (ocrBlocks.length > 0) {
+            rawBlocks = ocrBlocks;
+            ocrUsed = true;
+          }
+        } catch {
+        }
+      }
+    }
   } else if (ext === ".html" || ext === ".htm") {
     rawBlocks = parseHtmlToBlocks(buffer.toString("utf-8"));
   } else if (ext === ".rtf") {
@@ -776,6 +1769,7 @@ async function parseDocumentFromPath(filePath, originalName) {
     importedAt: (/* @__PURE__ */ new Date()).toISOString(),
     wordCount: enriched.wordCount,
     estimatedReadMinutes,
+    ocrUsed: ocrUsed || void 0,
     sheetNames,
     blocks: enriched.blocks,
     outline: enriched.outline,
@@ -809,6 +1803,12 @@ var FRAME_FILL_HEX = {
   blue: { bg: "F0F7FF", border: "3B82F6" },
   pink: { bg: "FFF1F6", border: "D14D79" }
 };
+var INLINE_FILL_HEX = {
+  yellow: "FEF08A",
+  green: "BBF7D0",
+  blue: "BFDBFE",
+  pink: "FBCFE8"
+};
 var DEFAULT_FONT = "Calibri";
 var INK_PRIMARY = "261820";
 var INK_MUTED = "7A5A67";
@@ -819,7 +1819,87 @@ function stripExtension(fileName) {
   const idx = fileName.lastIndexOf(".");
   return idx > 0 ? fileName.slice(0, idx) : fileName;
 }
-function buildTableElement(block) {
+function escapeRegExp(str) {
+  return str.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+function isRepeatingTableHeaderRow(row, rowIdx, allRows) {
+  if (rowIdx === 0) return true;
+  const nonEmpty = row.map((c) => (c ?? "").trim()).filter(Boolean);
+  if (nonEmpty.length < 3) return false;
+  const numberedHeaderHits = nonEmpty.filter(
+    (c) => /^(Câu|Bài|STT|Phần|Mục|Ý|Đề)\s*\d*\.?$/i.test(c)
+  ).length;
+  if (numberedHeaderHits / nonEmpty.length >= 0.6) {
+    return true;
+  }
+  const firstRow = (allRows[0] ?? []).map((c) => (c ?? "").trim()).filter(Boolean);
+  const firstPrefix = firstRow[0]?.match(/^([A-Za-zÀ-ỹĐđ]+)\s+\d+/)?.[1]?.toLowerCase();
+  if (firstPrefix) {
+    const prefixHits = nonEmpty.filter(
+      (c) => c.toLowerCase().startsWith(`${firstPrefix} `)
+    ).length;
+    if (prefixHits / nonEmpty.length >= 0.6) {
+      return true;
+    }
+  }
+  return false;
+}
+function buildStyledTextRuns(text, blockInlines, baseOpts) {
+  const font = baseOpts.font ?? DEFAULT_FONT;
+  const size = baseOpts.size ?? 22;
+  const color = baseOpts.color ?? INK_PRIMARY;
+  const validMarks = blockInlines.filter((m) => m.text.trim().length > 0).sort((a, b) => b.text.trim().length - a.text.trim().length);
+  if (validMarks.length === 0 || !text) {
+    return [
+      new TextRun({
+        text,
+        font,
+        size,
+        bold: baseOpts.bold,
+        italics: baseOpts.italics,
+        color
+      })
+    ];
+  }
+  const pattern = validMarks.map((m) => escapeRegExp(m.text.trim())).join("|");
+  const regex = new RegExp(`(${pattern})`, "gi");
+  const parts = text.split(regex);
+  const runs = [];
+  for (const part of parts) {
+    if (!part) continue;
+    const lower = part.toLowerCase();
+    const hit = validMarks.find((m) => m.text.trim().toLowerCase() === lower);
+    if (!hit) {
+      runs.push(
+        new TextRun({
+          text: part,
+          font,
+          size,
+          bold: baseOpts.bold,
+          italics: baseOpts.italics,
+          color
+        })
+      );
+      continue;
+    }
+    const isBold = baseOpts.bold || hit.style === "bold" || hit.style === "bold-highlight";
+    const hasHighlight = hit.style === "highlight" || hit.style === "bold-highlight";
+    const fillHex = INLINE_FILL_HEX[hit.color] ?? INLINE_FILL_HEX.yellow;
+    runs.push(
+      new TextRun({
+        text: part,
+        font,
+        size,
+        bold: isBold,
+        italics: baseOpts.italics,
+        color,
+        shading: hasHighlight ? { type: ShadingType.CLEAR, color: "auto", fill: fillHex } : void 0
+      })
+    );
+  }
+  return runs;
+}
+function buildTableElement(block, blockInlines) {
   const rows = block.rows ?? [];
   const colCount = Math.max(1, ...rows.map((r) => r.length));
   const maxCellLen = rows.reduce(
@@ -838,9 +1918,9 @@ function buildTableElement(block) {
     width: { size: 100, type: WidthType.PERCENTAGE },
     rows: rows.map((row, rIdx) => {
       const padded = Array.from({ length: colCount }, (_, cIdx) => row[cIdx] ?? "");
-      const isHeader = rIdx === 0;
+      const isHeader = isRepeatingTableHeaderRow(padded, rIdx, rows);
       return new TableRow({
-        tableHeader: isHeader,
+        tableHeader: rIdx === 0,
         children: padded.map(
           (cellText) => new TableCell({
             width: { size: colWidthPct, type: WidthType.PERCENTAGE },
@@ -849,22 +1929,18 @@ function buildTableElement(block) {
             margins: {
               top: 100,
               bottom: 100,
-              left: 120,
-              right: 120
+              left: 110,
+              right: 110
             },
             children: [
               new Paragraph({
                 alignment: isCompactGrid ? AlignmentType.CENTER : AlignmentType.LEFT,
                 spacing: { before: 0, after: 0, line: 276 },
-                children: [
-                  new TextRun({
-                    text: cellText,
-                    font: DEFAULT_FONT,
-                    size: isCompactGrid ? 20 : 21,
-                    bold: isHeader,
-                    color: INK_PRIMARY
-                  })
-                ]
+                children: buildStyledTextRuns(cellText, blockInlines, {
+                  size: isCompactGrid ? 20 : 21,
+                  bold: isHeader || isCompactGrid && !isHeader,
+                  color: isCompactGrid && !isHeader ? ROSE_ACCENT : INK_PRIMARY
+                })
               })
             ]
           })
@@ -873,11 +1949,19 @@ function buildTableElement(block) {
     })
   });
 }
-async function buildDocxBuffer(doc, frameMarks = []) {
+function buildDocumentChildren(doc, frameMarks, inlineMarks) {
   const frameByBlock = /* @__PURE__ */ new Map();
   for (const fm of frameMarks) {
-    if (fm.blockId && !frameByBlock.has(fm.blockId)) {
+    if (fm.blockId && (!fm.docId || fm.docId === doc.id) && !frameByBlock.has(fm.blockId)) {
       frameByBlock.set(fm.blockId, fm);
+    }
+  }
+  const inlinesByBlock = /* @__PURE__ */ new Map();
+  for (const im of inlineMarks) {
+    if (im.blockId && (!im.docId || im.docId === doc.id)) {
+      const list = inlinesByBlock.get(im.blockId) ?? [];
+      list.push(im);
+      inlinesByBlock.set(im.blockId, list);
     }
   }
   const displayTitle = stripExtension(doc.fileName);
@@ -922,6 +2006,7 @@ async function buildDocxBuffer(doc, frameMarks = []) {
   for (const blk of doc.blocks) {
     const frame = frameByBlock.get(blk.id);
     const frameStyle = frame ? FRAME_FILL_HEX[frame.color] ?? FRAME_FILL_HEX.yellow : void 0;
+    const blockInlines = inlinesByBlock.get(blk.id) ?? [];
     if (blk.kind === "page-break") {
       children.push(
         new Paragraph({
@@ -959,21 +2044,17 @@ async function buildDocxBuffer(doc, frameMarks = []) {
         new Paragraph({
           heading: headingLevel,
           spacing: { before: level === 1 ? 280 : 200, after: 100 },
-          children: [
-            new TextRun({
-              text: blk.text,
-              font: DEFAULT_FONT,
-              size: fontSize,
-              bold: true,
-              color: level === 1 ? ROSE_ACCENT : INK_PRIMARY
-            })
-          ]
+          children: buildStyledTextRuns(blk.text, blockInlines, {
+            size: fontSize,
+            bold: true,
+            color: level === 1 ? ROSE_ACCENT : INK_PRIMARY
+          })
         })
       );
       continue;
     }
     if (blk.kind === "table" && blk.rows && blk.rows.length > 0) {
-      children.push(buildTableElement(blk));
+      children.push(buildTableElement(blk, blockInlines));
       children.push(
         new Paragraph({
           spacing: { before: 0, after: 140 },
@@ -1028,14 +2109,10 @@ async function buildDocxBuffer(doc, frameMarks = []) {
           bullet: { level: 0 },
           spacing: { before: 40, after: 60, line: 312 },
           shading: frameStyle ? { type: ShadingType.CLEAR, color: "auto", fill: frameStyle.bg } : void 0,
-          children: [
-            new TextRun({
-              text: blk.text,
-              font: DEFAULT_FONT,
-              size: 22,
-              color: INK_PRIMARY
-            })
-          ]
+          children: buildStyledTextRuns(blk.text, blockInlines, {
+            size: 22,
+            color: INK_PRIMARY
+          })
         })
       );
       if (frame?.note) {
@@ -1069,14 +2146,10 @@ async function buildDocxBuffer(doc, frameMarks = []) {
             space: 8
           }
         } : void 0,
-        children: [
-          new TextRun({
-            text: blk.text,
-            font: DEFAULT_FONT,
-            size: 22,
-            color: INK_PRIMARY
-          })
-        ]
+        children: buildStyledTextRuns(blk.text, blockInlines, {
+          size: 22,
+          color: INK_PRIMARY
+        })
       })
     );
     if (frame?.note) {
@@ -1097,7 +2170,10 @@ async function buildDocxBuffer(doc, frameMarks = []) {
       );
     }
   }
-  const wordDoc = new Document({
+  return children;
+}
+function wrapA4WordDocument(children) {
+  return new Document({
     styles: {
       default: {
         document: {
@@ -1145,522 +2221,71 @@ async function buildDocxBuffer(doc, frameMarks = []) {
       }
     ]
   });
-  return Packer.toBuffer(wordDoc);
 }
-
-// server/ai/aiService.ts
-import { existsSync, readFileSync } from "node:fs";
-import path2 from "node:path";
-var PROVIDER_DEFS = [
-  {
-    id: "gemini-3.8-flash",
-    label: "Gemini 3.8 Flash",
-    modelName: "gemini-3.8-flash",
-    tierLabel: "Google AI Studio \xB7 Mi\u1EC5n ph\xED",
-    description: "\u0110\u1EDDi m\u1EDBi nh\u1EA5t c\xE2n b\u1EB1ng t\u1ED1c \u0111\u1ED9, ng\u1EEF c\u1EA3nh d\xE0i & Google Search ngu\u1ED3n uy t\xEDn.",
-    envVarName: "GEMINI_API_KEY",
-    supportsWebSearch: true,
-    maxChars: 12e4
-  },
-  {
-    id: "gemini-4-hydrogen",
-    label: "Gemini 4 Hydrogen",
-    modelName: "gemini-4-hydrogen",
-    tierLabel: "Google AI Studio \xB7 Gemini 4 Free",
-    description: "Th\u1EBF h\u1EC7 Gemini 4 \u0111\u1EA7u ti\xEAn c\xF3 b\u1EA3n mi\u1EC5n ph\xED, h\u1ED7 tr\u1EE3 Google Search.",
-    envVarName: "GEMINI_API_KEY",
-    supportsWebSearch: true,
-    maxChars: 12e4
-  },
-  {
-    id: "gemini-3.5-flash-lite",
-    label: "Gemini 3.5 Flash-Lite",
-    modelName: "gemini-3.5-flash-lite",
-    tierLabel: "Google AI Studio \xB7 Si\xEAu nh\u1EB9 Free",
-    description: "R\u1EA5t nhanh, ph\xF9 h\u1EE3p t\xF3m t\u1EAFt v\xE0 tra c\u1EE9u nhanh h\u1EA1n m\u1EE9c cao.",
-    envVarName: "GEMINI_API_KEY",
-    supportsWebSearch: true,
-    maxChars: 12e4
-  },
-  {
-    id: "groq-qwen3.8",
-    label: "Qwen 3.8 27B (Groq)",
-    modelName: "qwen/qwen3.8-27b",
-    tierLabel: "Groq \xB7 Si\xEAu t\u1ED1c Free",
-    description: "Ph\u1EA3n h\u1ED3i t\u1EE9c th\xEC tr\xEAn ph\u1EA7n c\u1EE9ng LPU, r\u1EA5t m\u01B0\u1EE3t v\u1EDBi ti\u1EBFng Vi\u1EC7t.",
-    envVarName: "GROQ_API_KEY",
-    supportsWebSearch: false,
-    maxChars: 45e3,
-    endpoint: "https://api.groq.com/openai/v1/chat/completions"
-  },
-  {
-    id: "groq-gpt-oss-120b",
-    label: "GPT-OSS 120B (Groq)",
-    modelName: "openai/gpt-oss-120b",
-    tierLabel: "Groq \xB7 Flagship Free",
-    description: "M\xF4 h\xECnh 120B t\u1ED1c \u0111\u1ED9 cao tr\xEAn Groq free tier.",
-    envVarName: "GROQ_API_KEY",
-    supportsWebSearch: false,
-    maxChars: 45e3,
-    endpoint: "https://api.groq.com/openai/v1/chat/completions"
-  },
-  {
-    id: "cerebras-gpt-oss-120b",
-    label: "GPT-OSS 120B (Cerebras)",
-    modelName: "gpt-oss-120b",
-    tierLabel: "Cerebras \xB7 ~1M token/ng\xE0y",
-    description: "Throughput c\u1EF1c l\u1EDBn tr\xEAn Cerebras free tier.",
-    envVarName: "CEREBRAS_API_KEY",
-    supportsWebSearch: false,
-    maxChars: 45e3,
-    endpoint: "https://api.cerebras.ai/v1/chat/completions"
-  },
-  {
-    id: "openrouter-free",
-    label: "OpenRouter Auto Free",
-    modelName: "openrouter/free",
-    tierLabel: "OpenRouter \xB7 T\u1EF1 xoay Free",
-    description: "T\u1EF1 ch\u1ECDn model mi\u1EC5n ph\xED m\u1EA1nh nh\u1EA5t \u0111ang ho\u1EA1t \u0111\u1ED9ng tr\xEAn OpenRouter.",
-    envVarName: "OPENROUTER_API_KEY",
-    supportsWebSearch: false,
-    maxChars: 6e4,
-    endpoint: "https://openrouter.ai/api/v1/chat/completions"
-  },
-  {
-    id: "openrouter-nemotron-ultra",
-    label: "Nemotron 3 Ultra 550B",
-    modelName: "nvidia/nemotron-3-ultra-550b-a55b:free",
-    tierLabel: "OpenRouter \xB7 1M ctx Free",
-    description: "NVIDIA 550B mi\u1EC5n ph\xED v\u1EDBi c\u1EEDa s\u1ED5 ng\u1EEF c\u1EA3nh 1M token cho t\xE0i li\u1EC7u d\xE0i.",
-    envVarName: "OPENROUTER_API_KEY",
-    supportsWebSearch: false,
-    maxChars: 1e5,
-    endpoint: "https://openrouter.ai/api/v1/chat/completions"
-  },
-  {
-    id: "mistral-large",
-    label: "Mistral Large Latest",
-    modelName: "mistral-large-latest",
-    tierLabel: "Mistral Studio \xB7 Free mode",
-    description: "M\xF4 h\xECnh flagship c\u1EE7a Mistral Studio \u1EDF ch\u1EBF \u0111\u1ED9 mi\u1EC5n ph\xED.",
-    envVarName: "MISTRAL_API_KEY",
-    supportsWebSearch: false,
-    maxChars: 6e4,
-    endpoint: "https://api.mistral.ai/v1/chat/completions"
-  },
-  {
-    id: "ollama-local",
-    label: "Ollama Local",
-    modelName: "qwen3:8b",
-    tierLabel: "Offline \xB7 Kh\xF4ng c\u1EA7n key",
-    description: "Ch\u1EA1y c\u1EE5c b\u1ED9 ho\xE0n to\xE0n tr\xEAn m\xE1y t\xEDnh c\xE1 nh\xE2n.",
-    envVarName: "OLLAMA_URL",
-    supportsWebSearch: false,
-    maxChars: 45e3
-  }
-];
-var localEnvSnapshot = /* @__PURE__ */ new Map();
-function reloadLocalEnv() {
-  const candidates = [".env", ".env.local"];
-  const foundKeys = /* @__PURE__ */ new Map();
-  for (const file of candidates) {
-    const fullPath = path2.resolve(process.cwd(), file);
-    if (!existsSync(fullPath)) continue;
-    try {
-      const content = readFileSync(fullPath, "utf-8");
-      for (const rawLine of content.split(/\r?\n/)) {
-        const line = rawLine.trim();
-        if (!line || line.startsWith("#")) continue;
-        const eqIdx = line.indexOf("=");
-        if (eqIdx <= 0) continue;
-        const key = line.slice(0, eqIdx).trim();
-        let val = line.slice(eqIdx + 1).trim();
-        if (val.startsWith('"') && val.endsWith('"') || val.startsWith("'") && val.endsWith("'")) {
-          val = val.slice(1, -1);
-        }
-        if (key) {
-          foundKeys.set(key, val);
-        }
-      }
-    } catch {
-    }
-  }
-  for (const [key, val] of foundKeys.entries()) {
-    const prev = localEnvSnapshot.get(key);
-    if (process.env[key] === void 0 || process.env[key] === prev || prev !== void 0) {
-      process.env[key] = val;
-      localEnvSnapshot.set(key, val);
-    }
-  }
+async function buildDocxBuffer(doc, frameMarks = [], inlineMarks = []) {
+  const children = buildDocumentChildren(doc, frameMarks, inlineMarks);
+  return Packer.toBuffer(wrapA4WordDocument(children));
 }
-function normalizeProviderId(raw) {
-  if (!raw) return "gemini-3.8-flash";
-  const match = PROVIDER_DEFS.find((p) => p.id === raw);
-  return match ? match.id : "gemini-3.8-flash";
-}
-function getKeyForProvider(provider) {
-  if (provider === "ollama-local") {
-    return process.env.OLLAMA_ENABLED === "true" ? "local" : void 0;
-  }
-  const meta = PROVIDER_DEFS.find((p) => p.id === provider);
-  if (!meta) return void 0;
-  if (meta.envVarName === "GEMINI_API_KEY") {
-    const key2 = (process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY || "").trim();
-    return key2 || void 0;
-  }
-  const key = (process.env[meta.envVarName] || "").trim();
-  return key || void 0;
-}
-function listAIProviders() {
-  reloadLocalEnv();
-  const ollamaModel = (process.env.OLLAMA_MODEL || "").trim() || "qwen3:8b";
-  return PROVIDER_DEFS.map((p) => ({
-    id: p.id,
-    label: p.label,
-    modelName: p.id === "ollama-local" ? ollamaModel : p.modelName,
-    tierLabel: p.tierLabel,
-    description: p.description,
-    envVarName: p.envVarName,
-    supportsWebSearch: p.supportsWebSearch,
-    configured: Boolean(getKeyForProvider(p.id))
-  }));
-}
-function requireKeyOrThrow(provider) {
-  const key = getKeyForProvider(provider);
-  if (key) return key;
-  const meta = PROVIDER_DEFS.find((p) => p.id === provider);
-  const envName = meta?.envVarName ?? "GEMINI_API_KEY";
-  throw new Error(
-    `Ch\u01B0a \u0111i\u1EC1n ${envName} trong file .env (th\u01B0 m\u1EE5c reader/.env). H\xE3y m\u1EDF file .env, d\xE1n key mi\u1EC5n ph\xED v\xE0 l\u01B0u l\u1EA1i r\u1ED3i b\u1EA5m l\xE0m m\u1EDBi \u2014 kh\xF4ng c\u1EA7n kh\u1EDFi \u0111\u1ED9ng l\u1EA1i.`
-  );
-}
-function stripThinkingTags(raw) {
-  return raw.replace(/<think>[\s\S]*?<\/think>/gi, "").trim();
-}
-function buildDocumentContext(fileName, blocks, maxChars) {
-  const lines = [];
-  const validBlockIds = /* @__PURE__ */ new Set();
-  let totalChars = 0;
-  let truncated = false;
-  for (const blk of blocks) {
-    if (blk.kind === "page-break") continue;
-    let text = (blk.text ?? "").trim();
-    if (!text && blk.rows && blk.rows.length > 0) {
-      text = blk.rows.slice(0, 30).map((r) => r.filter(Boolean).join(" | ")).filter(Boolean).join("\n");
-    }
-    if (!text) continue;
-    const entry = `[${blk.id}] ${text}`;
-    if (totalChars + entry.length > maxChars) {
-      const remaining = maxChars - totalChars;
-      if (remaining > 200) {
-        lines.push(`${entry.slice(0, remaining)}...`);
-        validBlockIds.add(blk.id);
-      }
-      truncated = true;
-      break;
-    }
-    lines.push(entry);
-    validBlockIds.add(blk.id);
-    totalChars += entry.length + 2;
-  }
-  return {
-    context: `T\xEAn t\xE0i li\u1EC7u: ${fileName}
-
-${lines.join("\n\n")}`,
-    validBlockIds,
-    truncated
-  };
-}
-function buildPrompts(req, groundingMode, supportsWebSearch, context, truncated) {
-  const truncNote = truncated ? "\n(L\u01B0u \xFD: T\xE0i li\u1EC7u r\u1EA5t d\xE0i n\xEAn n\u1ED9i dung g\u1EEDi ph\xE2n t\xEDch \u0111\xE3 \u0111\u01B0\u1EE3c r\xFAt g\u1ECDn ph\u1EA7n \u0111\u1EA7u.)" : "";
-  if (req.action === "auto-frame") {
-    return {
-      system: 'B\u1EA1n l\xE0 chuy\xEAn gia ph\xE2n t\xEDch t\xE0i li\u1EC7u. Nhi\u1EC7m v\u1EE5: ch\u1ECDn ra 3 \u0111\u1EBFn 8 \u0111o\u1EA1n quan tr\u1ECDng nh\u1EA5t (d\u1EF1a v\xE0o m\xE3 \u0111o\u1EA1n [blk-X] c\xF3 trong t\xE0i li\u1EC7u t\u1EA3i l\xEAn) \u0111\u1EC3 \u0111\xF3ng khung highlight cho ng\u01B0\u1EDDi \u0111\u1ECDc. CH\u1EC8 d\u1EF1a v\xE0o n\u1ED9i dung t\xE0i li\u1EC7u. B\u1EAET BU\u1ED8C ch\u1EC9 tr\u1EA3 v\u1EC1 JSON h\u1EE3p l\u1EC7 theo \u0111\xFAng schema, kh\xF4ng gi\u1EA3i th\xEDch ngo\xE0i JSON: {"summary":"t\xF3m t\u1EAFt ng\u1EAFn 2-3 c\xE2u b\u1EB1ng ti\u1EBFng Vi\u1EC7t","highlights":[{"blockId":"blk-X","reason":"l\xFD do ng\u1EAFn g\u1ECDn d\u01B0\u1EDBi 20 t\u1EEB"}]}',
-      userPrompt: `H\xE3y ph\xE2n t\xEDch t\xE0i li\u1EC7u sau v\xE0 ch\u1ECDn c\xE1c \u0111o\u1EA1n c\u1ED1t l\xF5i nh\u1EA5t c\u1EA7n \u0111\xF3ng khung highlight.${truncNote}
-
-${context}`
-    };
-  }
-  const useWeb = groundingMode === "with-web-sources";
-  const systemPrompt = useWeb ? [
-    "B\u1EA1n l\xE0 tr\u1EE3 l\xFD nghi\xEAn c\u1EE9u v\xE0 \u0111\u1ECDc hi\u1EC3u t\xE0i li\u1EC7u ti\u1EBFng Vi\u1EC7t.",
-    supportsWebSearch ? "T\xE0i li\u1EC7u t\u1EA3i l\xEAn l\xE0 ngu\u1ED3n ng\u1EEF c\u1EA3nh ch\xEDnh; b\u1EA1n \u0111\u01B0\u1EE3c ph\xE9p s\u1EED d\u1EE5ng Google Search \u0111\u1EC3 tra c\u1EE9u v\xE0 \u0111\u1ED1i chi\u1EBFu th\xEAm c\xE1c ngu\u1ED3n uy t\xEDn b\xEAn ngo\xE0i." : "T\xE0i li\u1EC7u t\u1EA3i l\xEAn l\xE0 ngu\u1ED3n ng\u1EEF c\u1EA3nh ch\xEDnh; h\xE3y b\u1ED5 sung b\u1ED1i c\u1EA3nh t\u1EEB ki\u1EBFn th\u1EE9c chuy\xEAn m\xF4n \u0111\xE1ng tin c\u1EADy khi c\u1EA7n, v\xE0 l\u01B0u \xFD r\u1EB1ng model n\xE0y kh\xF4ng t\u1EF1 truy c\u1EADp web tr\u1EF1c ti\u1EBFp (ch\u1ECDn Gemini \u0111\u1EC3 c\xF3 link tr\xEDch d\u1EABn tr\u1EF1c ti\u1EBFp).",
-    "\u01AFu ti\xEAn ngu\u1ED3n ch\xEDnh th\u1EE9c nh\u01B0 c\u1ED5ng th\xF4ng tin ch\xEDnh ph\u1EE7, v\u0103n b\u1EA3n quy ph\u1EA1m ph\xE1p lu\u1EADt, chu\u1EA9n m\u1EF1c ngh\u1EC1 nghi\u1EC7p ho\u1EB7c t\u1ED5 ch\u1EE9c h\u1ECDc thu\u1EADt.",
-    "Tr\xECnh b\xE0y m\u1EA1ch l\u1EA1c, ng\u1EAFn g\u1ECDn b\u1EB1ng ti\u1EBFng Vi\u1EC7t (\u01B0u ti\xEAn g\u1EA1ch \u0111\u1EA7u d\xF2ng). Ph\xE2n t\xE1ch r\xF5 ph\u1EA7n **T\u1EEB t\xE0i li\u1EC7u** v\xE0 ph\u1EA7n **T\u1EEB ngu\u1ED3n uy t\xEDn b\xEAn ngo\xE0i**."
-  ].join(" ") : [
-    "B\u1EA1n l\xE0 tr\u1EE3 l\xFD \u0111\u1ECDc hi\u1EC3u t\xE0i li\u1EC7u ti\u1EBFng Vi\u1EC7t ho\u1EA1t \u0111\u1ED9ng nghi\xEAm ng\u1EB7t \u1EDF ch\u1EBF \u0111\u1ED9 N\u1ED8I B\u1ED8 T\xC0I LI\u1EC6U.",
-    "CH\u1EC8 \u0111\u01B0\u1EE3c tr\u1EA3 l\u1EDDi d\u1EF1a tr\xEAn th\xF4ng tin xu\u1EA5t hi\u1EC7n tr\u1EF1c ti\u1EBFp trong n\u1ED9i dung t\xE0i li\u1EC7u t\u1EA3i l\xEAn. Tuy\u1EC7t \u0111\u1ED1i KH\xD4NG s\u1EED d\u1EE5ng ki\u1EBFn th\u1EE9c b\xEAn ngo\xE0i hay suy di\u1EC5n th\xEAm ngo\xE0i v\u0103n b\u1EA3n.",
-    'N\u1EBFu t\xE0i li\u1EC7u kh\xF4ng \u0111\u1EC1 c\u1EADp ho\u1EB7c kh\xF4ng \u0111\u1EE7 c\u0103n c\u1EE9 \u0111\u1EC3 tr\u1EA3 l\u1EDDi, h\xE3y n\xEAu r\xF5: "T\xE0i li\u1EC7u t\u1EA3i l\xEAn kh\xF4ng \u0111\u1EC1 c\u1EADp \u0111\u1EBFn th\xF4ng tin n\xE0y." v\xE0 g\u1EE3i \xFD ng\u01B0\u1EDDi d\xF9ng b\u1EADt ch\u1EBF \u0111\u1ED9 "K\xE8m ngu\u1ED3n uy t\xEDn" n\u1EBFu c\u1EA7n tra c\u1EE9u th\xEAm b\xEAn ngo\xE0i.',
-    "Tr\u1EA3 l\u1EDDi tr\u1EF1c ti\u1EBFp v\xE0o tr\u1ECDng t\xE2m, ng\u1EAFn g\u1ECDn, d\xF9ng g\u1EA1ch \u0111\u1EA7u d\xF2ng r\xF5 r\xE0ng, d\u1EC5 \u0111\u1ECDc."
-  ].join(" ");
-  if (req.action === "summarize") {
-    const webClause = useWeb ? " \u0110\u1ED3ng th\u1EDDi ki\u1EC3m ch\u1EE9ng v\xE0 b\u1ED5 sung b\u1ED1i c\u1EA3nh t\u1EEB ngu\u1ED3n uy t\xEDn n\u1EBFu c\u1EA7n thi\u1EBFt." : "";
-    return {
-      system: systemPrompt,
-      userPrompt: `H\xE3y t\xF3m t\u1EAFt c\xE1c \u0111i\u1EC3m ch\xEDnh c\u1ED1t l\xF5i, m\u1EE5c ti\xEAu/k\u1EBFt lu\u1EADn v\xE0 c\xE1c l\u01B0u \xFD quan tr\u1ECDng c\u1EE7a t\xE0i li\u1EC7u sau b\u1EB1ng ti\u1EBFng Vi\u1EC7t.${webClause}${truncNote}
-
-${context}`
-    };
-  }
-  if (req.action === "explain-selection") {
-    const selected = (req.selectedText ?? "").trim();
-    const webClause = useWeb ? " C\xF3 th\u1EC3 tra c\u1EE9u th\xEAm v\u0103n b\u1EA3n/ngu\u1ED3n uy t\xEDn \u0111\u1EC3 l\xE0m r\xF5 thu\u1EADt ng\u1EEF ho\u1EB7c c\u0103n c\u1EE9 li\xEAn quan." : "";
-    return {
-      system: systemPrompt,
-      userPrompt: `H\xE3y gi\u1EA3i th\xEDch ng\u1EAFn g\u1ECDn, d\u1EC5 hi\u1EC3u \u0111o\u1EA1n tr\xEDch sau trong ng\u1EEF c\u1EA3nh c\u1EE7a t\xE0i li\u1EC7u, n\xEAu r\xF5 \xFD ngh\u0129a ch\xEDnh v\xE0 \u0111i\u1EC3m c\u1EA7n l\u01B0u \xFD.${webClause}${truncNote}
-
-\u0110O\u1EA0N TR\xCDCH:
-"${selected}"
-
-NG\u1EEE C\u1EA2NH T\xC0I LI\u1EC6U:
-${context}`
-    };
-  }
-  const q = (req.question ?? "").trim() || "H\xE3y n\xEAu nh\u1EEFng \u0111i\u1EC3m quan tr\u1ECDng nh\u1EA5t c\u1EE7a t\xE0i li\u1EC7u n\xE0y.";
-  return {
-    system: systemPrompt,
-    userPrompt: `C\xE2u h\u1ECFi c\u1EE7a ng\u01B0\u1EDDi \u0111\u1ECDc: ${q}${truncNote}
-
-N\u1ED8I DUNG T\xC0I LI\u1EC6U:
-${context}`
-  };
-}
-function parseAutoFrameResponse(rawText, validBlockIds) {
-  const cleaned = stripThinkingTags(rawText);
-  const fenceMatch = cleaned.match(/```(?:json)?\s*([\s\S]*?)```/i);
-  const candidate = fenceMatch ? fenceMatch[1].trim() : cleaned;
-  const jsonStart = candidate.indexOf("{");
-  const jsonEnd = candidate.lastIndexOf("}");
-  if (jsonStart >= 0 && jsonEnd > jsonStart) {
-    try {
-      const parsed = JSON.parse(candidate.slice(jsonStart, jsonEnd + 1));
-      const summary = typeof parsed.summary === "string" && parsed.summary.trim() ? parsed.summary.trim() : "\u0110\xE3 t\u1EF1 \u0111\u1ED9ng ch\u1ECDn v\xE0 \u0111\xF3ng khung c\xE1c \u0111o\u1EA1n tr\u1ECDng t\xE2m trong t\xE0i li\u1EC7u.";
-      const suggestedFrames = [];
-      if (Array.isArray(parsed.highlights)) {
-        for (const item of parsed.highlights) {
-          if (item && typeof item === "object") {
-            const obj = item;
-            const rawId = typeof obj.blockId === "string" ? obj.blockId.replace(/^\[|\]$/g, "").trim() : "";
-            if (rawId && validBlockIds.has(rawId)) {
-              suggestedFrames.push({
-                blockId: rawId,
-                reason: typeof obj.reason === "string" ? obj.reason.trim() : "\u0110i\u1EC3m ch\xEDnh do AI ch\u1ECDn"
-              });
-            }
-          }
-        }
-      }
-      return { answer: summary, suggestedFrames };
-    } catch {
-    }
-  }
-  return { answer: cleaned, suggestedFrames: [] };
-}
-function extractGroundingSources(groundingMetadata) {
-  const seen = /* @__PURE__ */ new Set();
-  const sources = [];
-  for (const chunk of groundingMetadata?.groundingChunks ?? []) {
-    const uri = (chunk.web?.uri ?? "").trim();
-    if (!uri || seen.has(uri)) continue;
-    if (!/^https?:\/\//i.test(uri)) continue;
-    seen.add(uri);
-    let title = (chunk.web?.title ?? "").trim();
-    if (!title) {
-      try {
-        title = new URL(uri).hostname;
-      } catch {
-        title = uri;
-      }
-    }
-    sources.push({ title, uri });
-  }
-  const searchQueries = (groundingMetadata?.webSearchQueries ?? []).map((q) => q.trim()).filter(Boolean);
-  return { sources, searchQueries };
-}
-async function callGemini(model, apiKey, system, userPrompt, useGoogleSearch) {
-  const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`;
-  const payload = {
-    systemInstruction: { parts: [{ text: system }] },
-    contents: [{ role: "user", parts: [{ text: userPrompt }] }],
-    generationConfig: { temperature: useGoogleSearch ? 0.25 : 0.15 }
-  };
-  if (useGoogleSearch) {
-    payload.tools = [{ google_search: {} }];
-  }
-  const res = await fetch(url, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(payload)
-  });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) {
-    if (res.status === 400 || res.status === 401 || res.status === 403) {
-      throw new Error(
-        `Gemini API (${model}) t\u1EEB ch\u1ED1i y\xEAu c\u1EA7u (${data.error?.message ?? res.status}). Ki\u1EC3m tra l\u1EA1i GEMINI_API_KEY trong file .env.`
-      );
-    }
-    if (res.status === 429) {
-      throw new Error(
-        "Gemini \u0111ang t\u1EA1m ch\u1EA1m gi\u1EDBi h\u1EA1n l\u01B0\u1EE3t g\u1ECDi (rate limit). H\xE3y th\u1EED \u0111\u1EE3i \xEDt gi\xE2y ho\u1EB7c chuy\u1EC3n sang model mi\u1EC5n ph\xED kh\xE1c."
-      );
-    }
-    throw new Error(
-      `L\u1ED7i g\u1ECDi Gemini (${res.status}): ${data.error?.message ?? "Kh\xF4ng r\xF5 nguy\xEAn nh\xE2n"}`
-    );
-  }
-  const candidate = data.candidates?.[0];
-  const text = candidate?.content?.parts?.map((p) => p.text ?? "").join("").trim() ?? "";
-  if (!text) {
-    throw new Error("Gemini kh\xF4ng tr\u1EA3 v\u1EC1 n\u1ED9i dung ph\xE2n t\xEDch.");
-  }
-  const { sources, searchQueries } = useGoogleSearch ? extractGroundingSources(candidate?.groundingMetadata) : { sources: [], searchQueries: [] };
-  return { text, modelUsed: model, sources, searchQueries };
-}
-async function callOpenAICompatible(opts) {
-  const res = await fetch(opts.endpoint, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${opts.apiKey}`,
-      ...opts.extraHeaders ?? {}
-    },
-    body: JSON.stringify({
-      model: opts.model,
-      messages: [
-        { role: "system", content: opts.system },
-        { role: "user", content: opts.userPrompt }
-      ],
-      temperature: 0.2
-    })
-  });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) {
-    if (res.status === 401 || res.status === 403) {
-      throw new Error(
-        `${opts.providerLabel} t\u1EEB ch\u1ED1i API key (${data.error?.message ?? res.status}). Ki\u1EC3m tra l\u1EA1i ${opts.envVarName} trong file .env.`
-      );
-    }
-    if (res.status === 429) {
-      throw new Error(
-        `${opts.providerLabel} \u0111ang t\u1EA1m ch\u1EA1m gi\u1EDBi h\u1EA1n l\u01B0\u1EE3t g\u1ECDi mi\u1EC5n ph\xED. H\xE3y th\u1EED l\u1EA1i sau ho\u1EB7c chuy\u1EC3n sang provider free kh\xE1c.`
-      );
-    }
-    throw new Error(
-      `L\u1ED7i ${opts.providerLabel} (${res.status}): ${data.error?.message ?? "Kh\xF4ng r\xF5 nguy\xEAn nh\xE2n"}`
-    );
-  }
-  const text = stripThinkingTags(data.choices?.[0]?.message?.content ?? "");
-  if (!text) {
-    throw new Error(`${opts.providerLabel} kh\xF4ng tr\u1EA3 v\u1EC1 n\u1ED9i dung.`);
-  }
-  return {
-    text,
-    modelUsed: data.model || opts.model,
-    sources: [],
-    searchQueries: []
-  };
-}
-async function callOllamaLocal(system, userPrompt) {
-  const baseUrl = (process.env.OLLAMA_URL?.trim() || "http://localhost:11434").replace(/\/+$/, "");
-  const model = process.env.OLLAMA_MODEL?.trim() || "qwen3:8b";
-  let res;
-  try {
-    res = await fetch(`${baseUrl}/api/chat`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        model,
-        stream: false,
-        messages: [
-          { role: "system", content: system },
-          { role: "user", content: userPrompt }
+async function buildMergedDocxBuffer(docs, frameMarks = [], inlineMarks = []) {
+  const allChildren = [
+    new Paragraph({
+      heading: HeadingLevel.TITLE,
+      spacing: { before: 0, after: 100 },
+      border: {
+        bottom: { style: BorderStyle.SINGLE, size: 14, color: ROSE_ACCENT, space: 6 }
+      },
+      children: [
+        new TextRun({
+          text: `T\u1ED4NG H\u1EE2P ${docs.length} T\xC0I LI\u1EC6U`,
+          font: DEFAULT_FONT,
+          size: 38,
+          bold: true,
+          color: INK_PRIMARY
+        })
+      ]
+    }),
+    new Paragraph({
+      spacing: { before: 40, after: 200 },
+      children: [
+        new TextRun({
+          text: "H\u1EE3p nh\u1EA5t & chu\u1EA9n h\xF3a sang Word (.docx) b\u1EDFi DocLens",
+          font: DEFAULT_FONT,
+          size: 19,
+          italics: true,
+          color: INK_MUTED
+        })
+      ]
+    }),
+    ...docs.map(
+      (d, idx) => new Paragraph({
+        bullet: { level: 0 },
+        spacing: { before: 30, after: 50 },
+        children: [
+          new TextRun({
+            text: `${idx + 1}. ${d.fileName}`,
+            font: DEFAULT_FONT,
+            size: 22,
+            bold: true,
+            color: INK_PRIMARY
+          }),
+          new TextRun({
+            text: `  (${d.wordCount.toLocaleString("vi-VN")} t\u1EEB)`,
+            font: DEFAULT_FONT,
+            size: 19,
+            color: INK_MUTED
+          })
         ]
       })
-    });
-  } catch {
-    throw new Error(
-      `Kh\xF4ng k\u1EBFt n\u1ED1i \u0111\u01B0\u1EE3c Ollama t\u1EA1i ${baseUrl}. H\xE3y \u0111\u1EA3m b\u1EA3o Ollama \u0111ang ch\u1EA1y tr\xEAn m\xE1y (l\u1EC7nh: ollama run ${model}).`
-    );
-  }
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) {
-    throw new Error(
-      `L\u1ED7i Ollama (${res.status}): ${data.error ?? `H\xE3y ki\u1EC3m tra \u0111\xE3 t\u1EA3i model "${model}" b\u1EB1ng l\u1EC7nh: ollama pull ${model}`}`
-    );
-  }
-  const text = stripThinkingTags(data.message?.content ?? "");
-  if (!text) {
-    throw new Error("Ollama kh\xF4ng tr\u1EA3 v\u1EC1 n\u1ED9i dung.");
-  }
-  return { text, modelUsed: `ollama/${model}`, sources: [], searchQueries: [] };
-}
-async function analyzeWithAI(req) {
-  reloadLocalEnv();
-  const providerId = normalizeProviderId(req.provider);
-  const meta = PROVIDER_DEFS.find((p) => p.id === providerId) ?? PROVIDER_DEFS[0];
-  const groundingMode = req.action === "auto-frame" ? "internal-only" : req.groundingMode === "with-web-sources" ? "with-web-sources" : "internal-only";
-  const { context, validBlockIds, truncated } = buildDocumentContext(
-    req.document.fileName,
-    req.document.blocks,
-    meta.maxChars
-  );
-  const { system, userPrompt } = buildPrompts(
-    req,
-    groundingMode,
-    meta.supportsWebSearch,
-    context,
-    truncated
-  );
-  const useGoogleSearch = groundingMode === "with-web-sources" && meta.supportsWebSearch;
-  let rawResult;
-  if (providerId === "gemini-3.8-flash" || providerId === "gemini-4-hydrogen" || providerId === "gemini-3.5-flash-lite") {
-    const apiKey = requireKeyOrThrow(providerId);
-    rawResult = await callGemini(
-      meta.modelName,
-      apiKey,
-      system,
-      userPrompt,
-      useGoogleSearch
-    );
-  } else if (providerId === "ollama-local") {
-    rawResult = await callOllamaLocal(system, userPrompt);
-  } else {
-    const apiKey = requireKeyOrThrow(providerId);
-    const isOpenRouter = providerId === "openrouter-free" || providerId === "openrouter-nemotron-ultra";
-    rawResult = await callOpenAICompatible({
-      endpoint: meta.endpoint,
-      apiKey,
-      model: meta.modelName,
-      envVarName: meta.envVarName,
-      providerLabel: meta.label,
-      extraHeaders: isOpenRouter ? {
-        "HTTP-Referer": "http://localhost:5173",
-        "X-Title": "DocLens Reader"
-      } : void 0,
-      system,
-      userPrompt
-    });
-  }
-  if (req.action === "auto-frame") {
-    const parsed = parseAutoFrameResponse(rawResult.text, validBlockIds);
-    return {
-      answer: parsed.answer,
-      suggestedFrames: parsed.suggestedFrames,
-      sources: [],
-      searchQueries: [],
-      groundingMode,
-      modelUsed: rawResult.modelUsed,
-      provider: providerId
-    };
-  }
-  return {
-    answer: rawResult.text,
-    sources: rawResult.sources,
-    searchQueries: rawResult.searchQueries,
-    groundingMode,
-    modelUsed: rawResult.modelUsed,
-    provider: providerId
-  };
+    ),
+    new Paragraph({ children: [new PageBreak()] })
+  ];
+  docs.forEach((doc, idx) => {
+    if (idx > 0) {
+      allChildren.push(new Paragraph({ children: [new PageBreak()] }));
+    }
+    allChildren.push(...buildDocumentChildren(doc, frameMarks, inlineMarks));
+  });
+  return Packer.toBuffer(wrapA4WordDocument(allChildren));
 }
 
 // server/index.ts
@@ -1675,6 +2300,10 @@ var SUPPORTED_EXTENSIONS = /* @__PURE__ */ new Set([
   ".xlsx",
   ".csv",
   ".pdf",
+  ".png",
+  ".jpg",
+  ".jpeg",
+  ".webp",
   ".txt",
   ".md",
   ".rtf",
@@ -1829,6 +2458,7 @@ app.post("/api/documents/upload", upload.array("files", 30), async (req, res) =>
   }
   const results = [];
   const errors = [];
+  const forceVisionOcr = req.query.ocr === "true" || req.body?.ocr === "true";
   for (const file of uploadedFiles) {
     let originalName = file.originalname;
     try {
@@ -1839,7 +2469,9 @@ app.post("/api/documents/upload", upload.array("files", 30), async (req, res) =>
     } catch {
     }
     try {
-      const doc = await parseDocumentFromPath(file.path, originalName);
+      const doc = await parseDocumentFromPath(file.path, originalName, {
+        forceVisionOcr
+      });
       doc.filePath = void 0;
       results.push(doc);
     } catch (err) {
@@ -1861,8 +2493,15 @@ app.post("/api/documents/export-docx", async (req, res) => {
       return;
     }
     const buffer = await buildDocxBuffer(
-      body.document,
-      Array.isArray(body.frameMarks) ? body.frameMarks : []
+      {
+        id: body.document.id ?? "doc-export",
+        fileName: body.document.fileName,
+        extension: body.document.extension,
+        wordCount: body.document.wordCount,
+        blocks: body.document.blocks
+      },
+      Array.isArray(body.frameMarks) ? body.frameMarks : [],
+      Array.isArray(body.inlineMarks) ? body.inlineMarks : []
     );
     const baseName = body.document.fileName.replace(/\.[^.]+$/, "") || "tai-lieu";
     const safeAscii = baseName.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-zA-Z0-9_-]+/g, "-").replace(/^-+|-+$/g, "") || "tai-lieu";
@@ -1882,6 +2521,34 @@ app.post("/api/documents/export-docx", async (req, res) => {
     res.status(500).json({ error: `Kh\xF4ng th\u1EC3 chuy\u1EC3n sang Word: ${message}` });
   }
 });
+app.post("/api/documents/export-docx-merged", async (req, res) => {
+  try {
+    const body = req.body;
+    if (!Array.isArray(body?.documents) || body.documents.length === 0) {
+      res.status(400).json({ error: "C\u1EA7n \xEDt nh\u1EA5t m\u1ED9t t\xE0i li\u1EC7u \u0111\u1EC3 g\u1ED9p sang Word." });
+      return;
+    }
+    const buffer = await buildMergedDocxBuffer(
+      body.documents,
+      Array.isArray(body.frameMarks) ? body.frameMarks : [],
+      Array.isArray(body.inlineMarks) ? body.inlineMarks : []
+    );
+    const fileName = `Tong-hop-${body.documents.length}-tai-lieu.docx`;
+    res.setHeader(
+      "Content-Type",
+      "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+    );
+    res.setHeader(
+      "Content-Disposition",
+      `attachment; filename="${fileName}"; filename*=UTF-8''${encodeURIComponent(fileName)}`
+    );
+    res.setHeader("Content-Length", String(buffer.length));
+    res.send(buffer);
+  } catch (err) {
+    const message = err instanceof Error ? err.message : "L\u1ED7i kh\xF4ng x\xE1c \u0111\u1ECBnh khi g\u1ED9p file Word.";
+    res.status(500).json({ error: `Kh\xF4ng th\u1EC3 g\u1ED9p sang Word: ${message}` });
+  }
+});
 app.get("/api/ai/providers", (_req, res) => {
   res.json({ providers: listAIProviders() });
 });
@@ -1892,26 +2559,69 @@ app.get("/api/ai/status", (_req, res) => {
     providers
   });
 });
+function parseAiRequestBody(raw) {
+  const body = raw;
+  if (!body?.action || !body?.document?.fileName || !Array.isArray(body?.document?.blocks)) {
+    return null;
+  }
+  const groundingMode = body.groundingMode === "with-web-sources" ? "with-web-sources" : "internal-only";
+  return {
+    provider: typeof body.provider === "string" ? body.provider : "gemini-3.8-flash",
+    groundingMode,
+    action: body.action,
+    question: typeof body.question === "string" ? body.question : void 0,
+    selectedText: typeof body.selectedText === "string" ? body.selectedText : void 0,
+    history: Array.isArray(body.history) ? body.history : void 0,
+    document: body.document,
+    documents: Array.isArray(body.documents) ? body.documents : void 0
+  };
+}
 app.post("/api/ai/analyze", async (req, res) => {
   try {
-    const body = req.body;
-    if (!body?.action || !body?.document?.fileName || !Array.isArray(body?.document?.blocks)) {
+    const parsed = parseAiRequestBody(req.body);
+    if (!parsed) {
       res.status(400).json({ error: "Thi\u1EBFu th\xF4ng tin t\xE0i li\u1EC7u c\u1EA7n ph\xE2n t\xEDch." });
       return;
     }
-    const groundingMode = body.groundingMode === "with-web-sources" ? "with-web-sources" : "internal-only";
-    const result = await analyzeWithAI({
-      provider: typeof body.provider === "string" ? body.provider : "gemini-3.8-flash",
-      groundingMode,
-      action: body.action,
-      question: typeof body.question === "string" ? body.question : void 0,
-      selectedText: typeof body.selectedText === "string" ? body.selectedText : void 0,
-      document: body.document
-    });
+    const result = await analyzeWithAI(parsed);
     res.json(result);
   } catch (err) {
     const message = err instanceof Error ? err.message : "L\u1ED7i kh\xF4ng x\xE1c \u0111\u1ECBnh khi g\u1ECDi AI.";
     res.status(400).json({ error: message });
+  }
+});
+app.post("/api/ai/analyze-stream", async (req, res) => {
+  const parsed = parseAiRequestBody(req.body);
+  if (!parsed) {
+    res.status(400).json({ error: "Thi\u1EBFu th\xF4ng tin t\xE0i li\u1EC7u c\u1EA7n ph\xE2n t\xEDch." });
+    return;
+  }
+  res.setHeader("Content-Type", "text/event-stream; charset=utf-8");
+  res.setHeader("Cache-Control", "no-cache, no-transform");
+  res.setHeader("Connection", "keep-alive");
+  res.setHeader("X-Accel-Buffering", "no");
+  res.flushHeaders();
+  let closed = false;
+  req.on("close", () => {
+    closed = true;
+  });
+  const sendEvent = (event, data) => {
+    if (closed) return;
+    res.write(`event: ${event}
+data: ${JSON.stringify(data)}
+
+`);
+  };
+  try {
+    const result = await analyzeWithAIStream(parsed, (chunk) => {
+      sendEvent("delta", { text: chunk });
+    });
+    sendEvent("done", result);
+  } catch (err) {
+    const message = err instanceof Error ? err.message : "L\u1ED7i kh\xF4ng x\xE1c \u0111\u1ECBnh khi g\u1ECDi AI.";
+    sendEvent("error", { error: message });
+  } finally {
+    if (!closed) res.end();
   }
 });
 if (!process.env.VERCEL) {

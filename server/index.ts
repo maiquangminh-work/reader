@@ -4,11 +4,20 @@ import multer from 'multer';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import type { BlockFrameMark, FolderTreeNode, ParsedDocument } from '../src/types/document.ts';
+import type {
+  BlockFrameMark,
+  FolderTreeNode,
+  InlineTextMark,
+  ParsedDocument,
+} from '../src/types/document.ts';
 import { parseDocumentFromPath } from './parsers/documentParser.ts';
-import { buildDocxBuffer } from './exporters/docxExporter.ts';
+import {
+  buildDocxBuffer,
+  buildMergedDocxBuffer,
+} from './exporters/docxExporter.ts';
 import {
   analyzeWithAI,
+  analyzeWithAIStream,
   listAIProviders,
   reloadLocalEnv,
   type AIAnalyzeRequest,
@@ -30,6 +39,10 @@ const SUPPORTED_EXTENSIONS = new Set([
   '.xlsx',
   '.csv',
   '.pdf',
+  '.png',
+  '.jpg',
+  '.jpeg',
+  '.webp',
   '.txt',
   '.md',
   '.rtf',
@@ -209,6 +222,10 @@ app.post('/api/documents/upload', upload.array('files', 30), async (req, res) =>
   const results = [];
   const errors: Array<{ fileName: string; message: string }> = [];
 
+  const forceVisionOcr =
+    req.query.ocr === 'true' ||
+    (req.body as { ocr?: string } | undefined)?.ocr === 'true';
+
   for (const file of uploadedFiles) {
     // Decode UTF-8 original filename safely (Multer latin1 quirk)
     let originalName = file.originalname;
@@ -222,7 +239,9 @@ app.post('/api/documents/upload', upload.array('files', 30), async (req, res) =>
     }
 
     try {
-      const doc = await parseDocumentFromPath(file.path, originalName);
+      const doc = await parseDocumentFromPath(file.path, originalName, {
+        forceVisionOcr,
+      });
       // Omit temp path on client response
       doc.filePath = undefined;
       results.push(doc);
@@ -242,8 +261,9 @@ app.post('/api/documents/upload', upload.array('files', 30), async (req, res) =>
 app.post('/api/documents/export-docx', async (req, res) => {
   try {
     const body = req.body as {
-      document?: Pick<ParsedDocument, 'fileName' | 'extension' | 'wordCount' | 'blocks'>;
+      document?: Pick<ParsedDocument, 'id' | 'fileName' | 'extension' | 'wordCount' | 'blocks'>;
       frameMarks?: BlockFrameMark[];
+      inlineMarks?: InlineTextMark[];
     };
 
     if (!body?.document?.fileName || !Array.isArray(body.document.blocks)) {
@@ -252,8 +272,15 @@ app.post('/api/documents/export-docx', async (req, res) => {
     }
 
     const buffer = await buildDocxBuffer(
-      body.document,
-      Array.isArray(body.frameMarks) ? body.frameMarks : []
+      {
+        id: body.document.id ?? 'doc-export',
+        fileName: body.document.fileName,
+        extension: body.document.extension,
+        wordCount: body.document.wordCount,
+        blocks: body.document.blocks,
+      },
+      Array.isArray(body.frameMarks) ? body.frameMarks : [],
+      Array.isArray(body.inlineMarks) ? body.inlineMarks : []
     );
 
     const baseName = body.document.fileName.replace(/\.[^.]+$/, '') || 'tai-lieu';
@@ -282,6 +309,45 @@ app.post('/api/documents/export-docx', async (req, res) => {
   }
 });
 
+app.post('/api/documents/export-docx-merged', async (req, res) => {
+  try {
+    const body = req.body as {
+      documents?: Array<
+        Pick<ParsedDocument, 'id' | 'fileName' | 'extension' | 'wordCount' | 'blocks'>
+      >;
+      frameMarks?: BlockFrameMark[];
+      inlineMarks?: InlineTextMark[];
+    };
+
+    if (!Array.isArray(body?.documents) || body.documents.length === 0) {
+      res.status(400).json({ error: 'Cần ít nhất một tài liệu để gộp sang Word.' });
+      return;
+    }
+
+    const buffer = await buildMergedDocxBuffer(
+      body.documents,
+      Array.isArray(body.frameMarks) ? body.frameMarks : [],
+      Array.isArray(body.inlineMarks) ? body.inlineMarks : []
+    );
+
+    const fileName = `Tong-hop-${body.documents.length}-tai-lieu.docx`;
+    res.setHeader(
+      'Content-Type',
+      'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+    );
+    res.setHeader(
+      'Content-Disposition',
+      `attachment; filename="${fileName}"; filename*=UTF-8''${encodeURIComponent(fileName)}`
+    );
+    res.setHeader('Content-Length', String(buffer.length));
+    res.send(buffer);
+  } catch (err) {
+    const message =
+      err instanceof Error ? err.message : 'Lỗi không xác định khi gộp file Word.';
+    res.status(500).json({ error: `Không thể gộp sang Word: ${message}` });
+  }
+});
+
 app.get('/api/ai/providers', (_req, res) => {
   res.json({ providers: listAIProviders() });
 });
@@ -294,38 +360,85 @@ app.get('/api/ai/status', (_req, res) => {
   });
 });
 
+function parseAiRequestBody(raw: unknown): AIAnalyzeRequest | null {
+  const body = raw as Partial<AIAnalyzeRequest>;
+  if (
+    !body?.action ||
+    !body?.document?.fileName ||
+    !Array.isArray(body?.document?.blocks)
+  ) {
+    return null;
+  }
+
+  const groundingMode: AIGroundingMode =
+    body.groundingMode === 'with-web-sources'
+      ? 'with-web-sources'
+      : 'internal-only';
+
+  return {
+    provider: typeof body.provider === 'string' ? body.provider : 'gemini-3.8-flash',
+    groundingMode,
+    action: body.action,
+    question: typeof body.question === 'string' ? body.question : undefined,
+    selectedText:
+      typeof body.selectedText === 'string' ? body.selectedText : undefined,
+    history: Array.isArray(body.history) ? body.history : undefined,
+    document: body.document,
+    documents: Array.isArray(body.documents) ? body.documents : undefined,
+  };
+}
+
 app.post('/api/ai/analyze', async (req, res) => {
   try {
-    const body = req.body as Partial<AIAnalyzeRequest>;
-    if (
-      !body?.action ||
-      !body?.document?.fileName ||
-      !Array.isArray(body?.document?.blocks)
-    ) {
+    const parsed = parseAiRequestBody(req.body);
+    if (!parsed) {
       res.status(400).json({ error: 'Thiếu thông tin tài liệu cần phân tích.' });
       return;
     }
 
-    const groundingMode: AIGroundingMode =
-      body.groundingMode === 'with-web-sources'
-        ? 'with-web-sources'
-        : 'internal-only';
-
-    const result = await analyzeWithAI({
-      provider: typeof body.provider === 'string' ? body.provider : 'gemini-3.8-flash',
-      groundingMode,
-      action: body.action,
-      question: typeof body.question === 'string' ? body.question : undefined,
-      selectedText:
-        typeof body.selectedText === 'string' ? body.selectedText : undefined,
-      document: body.document,
-    });
-
+    const result = await analyzeWithAI(parsed);
     res.json(result);
   } catch (err) {
     const message =
       err instanceof Error ? err.message : 'Lỗi không xác định khi gọi AI.';
     res.status(400).json({ error: message });
+  }
+});
+
+app.post('/api/ai/analyze-stream', async (req, res) => {
+  const parsed = parseAiRequestBody(req.body);
+  if (!parsed) {
+    res.status(400).json({ error: 'Thiếu thông tin tài liệu cần phân tích.' });
+    return;
+  }
+
+  res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+  res.setHeader('Cache-Control', 'no-cache, no-transform');
+  res.setHeader('Connection', 'keep-alive');
+  res.setHeader('X-Accel-Buffering', 'no');
+  res.flushHeaders();
+
+  let closed = false;
+  req.on('close', () => {
+    closed = true;
+  });
+
+  const sendEvent = (event: string, data: unknown) => {
+    if (closed) return;
+    res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+  };
+
+  try {
+    const result = await analyzeWithAIStream(parsed, (chunk) => {
+      sendEvent('delta', { text: chunk });
+    });
+    sendEvent('done', result);
+  } catch (err) {
+    const message =
+      err instanceof Error ? err.message : 'Lỗi không xác định khi gọi AI.';
+    sendEvent('error', { error: message });
+  } finally {
+    if (!closed) res.end();
   }
 });
 

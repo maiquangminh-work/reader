@@ -183,7 +183,7 @@ export function LibrarySidebar({
           <input
             type="file"
             multiple
-            accept=".doc,.docx,.xls,.xlsx,.csv,.pdf,.txt,.md,.rtf,.html,.json"
+            accept=".doc,.docx,.xls,.xlsx,.csv,.pdf,.png,.jpg,.jpeg,.webp,.txt,.md,.rtf,.html,.json"
             onChange={(e) => {
               const files = Array.from(e.target.files ?? []);
               if (files.length > 0) onUploadFiles(files);

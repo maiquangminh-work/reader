@@ -781,6 +781,36 @@ label:has(input:focus-visible) {
   animation: spin 0.7s linear infinite;
 }
 
+.btn-spinner.is-rose {
+  border-color: var(--border-medium);
+  border-top-color: var(--rose-accent);
+}
+
+.merge-word-btn {
+  border: 1px solid var(--border-medium);
+  background: var(--rose-soft);
+  color: var(--rose-accent-hover);
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 10px;
+  border-radius: var(--radius-sm);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 0.14s ease, border-color 0.14s ease;
+}
+
+.merge-word-btn:hover:not(:disabled) {
+  background: var(--bg-tint-strong);
+}
+
+.merge-word-btn:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
 /* Row 2: Contextual Reading Ribbon */
 .reading-ribbon {
   display: flex;
@@ -1081,6 +1111,122 @@ label:has(input:focus-visible) {
 
 .btn-outline:hover {
   background: var(--rose-soft);
+}
+
+.clean-viewport.is-split-mode {
+  padding: 16px 18px 24px;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+.split-reading-grid {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.12fr);
+  gap: 16px;
+}
+
+.original-preview-pane {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-medium);
+  border-radius: 12px;
+  overflow: hidden;
+}
+
+.preview-pane-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 9px 12px;
+  background: var(--bg-rail);
+  border-bottom: 1px solid var(--border-light);
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink-secondary);
+}
+
+.preview-pane-body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  background: #f8eff2;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+}
+
+.preview-pdf-frame {
+  width: 100%;
+  height: 100%;
+  border: none;
+  background: #ffffff;
+}
+
+.preview-image {
+  max-width: 100%;
+  height: auto;
+  display: block;
+}
+
+.split-paper-pane {
+  min-height: 0;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+
+.split-paper-pane .clean-paper {
+  padding: 34px 36px 48px;
+}
+
+.doc-badges-row,
+.doc-paper-actions {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+}
+
+.ocr-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: var(--web-soft);
+  border: 1px solid var(--web-border);
+  color: var(--web-accent);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.reocr-btn {
+  border: 1px solid var(--border-light);
+  background: var(--bg-desk);
+  color: var(--ink-secondary);
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  cursor: pointer;
+}
+
+.reocr-btn:hover:not(:disabled) {
+  background: var(--rose-soft);
+  border-color: var(--border-medium);
+  color: var(--ink-primary);
+}
+
+.reocr-btn:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
 }
 
 /* Open Document A4 Word Paper Sheet */
@@ -1754,6 +1900,64 @@ label:has(input:focus-visible) {
   font-weight: 600;
 }
 
+.ai-multidoc-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 5px;
+}
+
+.ai-multidoc-row button {
+  border: 1px solid var(--border-light);
+  background: var(--bg-desk);
+  color: var(--ink-secondary);
+  padding: 5px 7px;
+  border-radius: 6px;
+  font-size: 11.5px;
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  cursor: pointer;
+}
+
+.ai-multidoc-row button.is-active {
+  background: var(--rose-soft);
+  border-color: var(--rose-accent);
+  color: var(--rose-accent-hover);
+  font-weight: 600;
+}
+
+.ai-streaming-init {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--ink-muted);
+}
+
+.ai-stream-cursor {
+  display: inline-block;
+  width: 7px;
+  height: 14px;
+  margin-left: 3px;
+  vertical-align: text-bottom;
+  background: var(--rose-accent);
+  border-radius: 2px;
+  animation: blinkCaret 0.9s steps(2, start) infinite;
+}
+
+@keyframes blinkCaret {
+  to {
+    opacity: 0;
+  }
+}
+
+.ai-stop-btn {
+  background: var(--ink-primary) !important;
+  color: #ffffff !important;
+}
+
 .ai-scope-desc {
   margin: 0;
   font-size: 11.5px;
@@ -2185,6 +2389,18 @@ label:has(input:focus-visible) {
 
   .ribbon-group-right {
     margin-left: 0;
+  }
+
+  .clean-viewport.is-split-mode {
+    overflow: visible;
+  }
+
+  .split-reading-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .original-preview-pane {
+    height: 420px;
   }
 
   .clean-paper {

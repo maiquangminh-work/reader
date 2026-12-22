@@ -2,6 +2,7 @@ import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import type {
   AIGroundingMode,
+  AIMessage,
   AIProviderId,
   BlockFrameMark,
   FolderTreeNode,
@@ -10,8 +11,21 @@ import type {
   MarkColor,
   ParsedDocument,
 } from '../types/document.ts';
+import {
+  deleteChatFromDb,
+  deleteDocumentFromDb,
+  saveChatToDb,
+  saveDocumentToDb,
+} from '../services/sessionDb.ts';
 
 export type ActiveToolMode = 'select-text' | 'frame-painter';
+export type AIMultiDocScope = 'current' | 'all-open';
+
+export interface RawPreviewInfo {
+  url: string;
+  mimeType: string;
+  fileName: string;
+}
 
 interface ReaderState {
   // Library & open docs
@@ -26,20 +40,26 @@ interface ReaderState {
   isParsingDoc: boolean;
   parseError: string | null;
 
-  // Layout toggles (minimalist by default)
+  // Layout toggles
   isLeftSidebarOpen: boolean;
   isSavedDrawerOpen: boolean;
   isAiDrawerOpen: boolean;
+  isSplitViewOpen: boolean;
 
-  // AI settings (keys live strictly in server reader/.env)
+  // Runtime preview URLs for original PDF / Image Split View (backed by IndexedDB rawFiles)
+  rawPreviewUrls: Record<string, RawPreviewInfo>;
+
+  // AI settings & persistent chat history
   aiProvider: AIProviderId;
   aiGroundingMode: AIGroundingMode;
+  aiMultiDocScope: AIMultiDocScope;
   aiPendingSelection: string | null;
+  messagesByDoc: Record<string, AIMessage[]>;
 
   // Clean reading controls
   searchQuery: string;
   showOnlyMarked: boolean;
-  showAutoHints: boolean; // OFF by default so the document starts 100% clean
+  showAutoHints: boolean;
   fontSizeStep: number;
   activeBlockId: string | null;
   activeSheetFilter: string | 'all';
@@ -57,7 +77,12 @@ interface ReaderState {
   setLibraryTree: (tree: FolderTreeNode | null, totalFiles: number, rootPath?: string) => void;
   setLoadingTree: (loading: boolean, error?: string | null) => void;
 
+  hydrateFromDb: (
+    docs: ParsedDocument[],
+    chats: Record<string, AIMessage[]>
+  ) => void;
   addOrActivateDocuments: (docs: ParsedDocument[]) => void;
+  replaceDocument: (doc: ParsedDocument) => void;
   setActiveDocId: (docId: string) => void;
   closeDocument: (docId: string) => void;
   setParsingDoc: (loading: boolean, error?: string | null) => void;
@@ -65,9 +90,25 @@ interface ReaderState {
   toggleLeftSidebar: () => void;
   setSavedDrawerOpen: (open: boolean) => void;
   setAiDrawerOpen: (open: boolean) => void;
+  toggleSplitView: () => void;
+  setSplitViewOpen: (open: boolean) => void;
+
+  setRawPreviewUrl: (docId: string, info: RawPreviewInfo) => void;
+  clearRawPreviewUrl: (docId: string) => void;
+
   setAiProvider: (provider: AIProviderId) => void;
   setAiGroundingMode: (mode: AIGroundingMode) => void;
+  setAiMultiDocScope: (scope: AIMultiDocScope) => void;
   setAiPendingSelection: (text: string | null) => void;
+  appendChatMessage: (docId: string, msg: AIMessage) => void;
+  updateChatMessage: (
+    docId: string,
+    msgId: string,
+    updater: (prev: AIMessage) => AIMessage,
+    persistNow?: boolean
+  ) => void;
+  clearChatMessages: (docId: string) => void;
+
   applyAiFrames: (
     docId: string,
     frames: Array<{ blockId: string; note?: string }>,
@@ -103,7 +144,7 @@ interface ReaderState {
 
 export const useReaderStore = create<ReaderState>()(
   persist(
-    (set) => ({
+    (set, get) => ({
       corpusDirInput: '',
       libraryTree: null,
       libraryTotalFiles: 0,
@@ -118,10 +159,15 @@ export const useReaderStore = create<ReaderState>()(
       isLeftSidebarOpen: true,
       isSavedDrawerOpen: false,
       isAiDrawerOpen: true,
+      isSplitViewOpen: false,
+
+      rawPreviewUrls: {},
 
       aiProvider: 'gemini-3.8-flash',
       aiGroundingMode: 'internal-only',
+      aiMultiDocScope: 'current',
       aiPendingSelection: null,
+      messagesByDoc: {},
 
       searchQuery: '',
       showOnlyMarked: false,
@@ -147,6 +193,28 @@ export const useReaderStore = create<ReaderState>()(
       setLoadingTree: (loading, error = null) =>
         set({ isLoadingTree: loading, treeError: error }),
 
+      hydrateFromDb: (docs, chats) =>
+        set((state) => {
+          const mergedDocs = [...state.openDocs];
+          for (const doc of docs) {
+            if (!mergedDocs.some((d) => d.id === doc.id)) {
+              mergedDocs.push(doc);
+            }
+          }
+          const hasStoredActive =
+            state.activeDocId &&
+            mergedDocs.some((d) => d.id === state.activeDocId);
+          const nextActiveId = hasStoredActive
+            ? state.activeDocId
+            : mergedDocs[0]?.id ?? null;
+
+          return {
+            openDocs: mergedDocs,
+            activeDocId: nextActiveId,
+            messagesByDoc: { ...chats, ...state.messagesByDoc },
+          };
+        }),
+
       addOrActivateDocuments: (docs) =>
         set((state) => {
           if (docs.length === 0) return state;
@@ -158,6 +226,7 @@ export const useReaderStore = create<ReaderState>()(
             } else {
               nextDocs.push(doc);
             }
+            void saveDocumentToDb(doc);
           }
           return {
             openDocs: nextDocs,
@@ -169,6 +238,15 @@ export const useReaderStore = create<ReaderState>()(
           };
         }),
 
+      replaceDocument: (doc) =>
+        set((state) => {
+          const nextDocs = state.openDocs.map((d) =>
+            d.id === doc.id ? doc : d
+          );
+          void saveDocumentToDb(doc);
+          return { openDocs: nextDocs, parseError: null };
+        }),
+
       setActiveDocId: (docId) =>
         set({
           activeDocId: docId,
@@ -177,19 +255,29 @@ export const useReaderStore = create<ReaderState>()(
           showOnlyMarked: false,
         }),
 
-      closeDocument: (docId) =>
+      closeDocument: (docId) => {
+        const existingPreview = get().rawPreviewUrls[docId];
+        if (existingPreview) {
+          URL.revokeObjectURL(existingPreview.url);
+        }
+        void deleteDocumentFromDb(docId);
+
         set((state) => {
           const remaining = state.openDocs.filter((d) => d.id !== docId);
           const nextActive =
             state.activeDocId === docId
               ? remaining[remaining.length - 1]?.id ?? null
               : state.activeDocId;
+          const nextPreviews = { ...state.rawPreviewUrls };
+          delete nextPreviews[docId];
           return {
             openDocs: remaining,
             activeDocId: nextActive,
             activeBlockId: null,
+            rawPreviewUrls: nextPreviews,
           };
-        }),
+        });
+      },
 
       setParsingDoc: (loading, error = null) =>
         set({ isParsingDoc: loading, parseError: error }),
@@ -206,9 +294,65 @@ export const useReaderStore = create<ReaderState>()(
           isAiDrawerOpen: open,
           isSavedDrawerOpen: open ? false : state.isSavedDrawerOpen,
         })),
+      toggleSplitView: () =>
+        set((state) => ({ isSplitViewOpen: !state.isSplitViewOpen })),
+      setSplitViewOpen: (open) => set({ isSplitViewOpen: open }),
+
+      setRawPreviewUrl: (docId, info) =>
+        set((state) => {
+          const prev = state.rawPreviewUrls[docId];
+          if (prev && prev.url !== info.url) {
+            URL.revokeObjectURL(prev.url);
+          }
+          return {
+            rawPreviewUrls: { ...state.rawPreviewUrls, [docId]: info },
+          };
+        }),
+
+      clearRawPreviewUrl: (docId) =>
+        set((state) => {
+          const prev = state.rawPreviewUrls[docId];
+          if (prev) URL.revokeObjectURL(prev.url);
+          const next = { ...state.rawPreviewUrls };
+          delete next[docId];
+          return { rawPreviewUrls: next };
+        }),
+
       setAiProvider: (provider) => set({ aiProvider: provider }),
       setAiGroundingMode: (mode) => set({ aiGroundingMode: mode }),
+      setAiMultiDocScope: (scope) => set({ aiMultiDocScope: scope }),
       setAiPendingSelection: (text) => set({ aiPendingSelection: text }),
+
+      appendChatMessage: (docId, msg) =>
+        set((state) => {
+          const nextList = [...(state.messagesByDoc[docId] ?? []), msg];
+          if (!msg.isStreaming) {
+            void saveChatToDb(docId, nextList);
+          }
+          return {
+            messagesByDoc: { ...state.messagesByDoc, [docId]: nextList },
+          };
+        }),
+
+      updateChatMessage: (docId, msgId, updater, persistNow = false) =>
+        set((state) => {
+          const current = state.messagesByDoc[docId] ?? [];
+          const nextList = current.map((m) => (m.id === msgId ? updater(m) : m));
+          if (persistNow) {
+            void saveChatToDb(docId, nextList);
+          }
+          return {
+            messagesByDoc: { ...state.messagesByDoc, [docId]: nextList },
+          };
+        }),
+
+      clearChatMessages: (docId) => {
+        void deleteChatFromDb(docId);
+        set((state) => ({
+          messagesByDoc: { ...state.messagesByDoc, [docId]: [] },
+        }));
+      },
+
       applyAiFrames: (docId, frames, color) =>
         set((state) => {
           const chosenColor = color ?? state.activeColor;
@@ -260,7 +404,6 @@ export const useReaderStore = create<ReaderState>()(
             (f) => f.docId === docId && f.blockId === blockId
           );
           if (existing) {
-            // If clicking with the same color, toggle it off; if different color, update color
             if (existing.color === chosenColor) {
               return {
                 frameMarks: state.frameMarks.filter((f) => f.id !== existing.id),
@@ -302,7 +445,6 @@ export const useReaderStore = create<ReaderState>()(
         set((state) => {
           const clean = text.trim();
           if (!clean) return state;
-          // Update if exact same text in same block already marked, or toggle off if identical style & color
           const existing = state.inlineMarks.find(
             (m) =>
               m.docId === docId &&
@@ -354,10 +496,12 @@ export const useReaderStore = create<ReaderState>()(
         frameMarks: state.frameMarks,
         inlineMarks: state.inlineMarks,
         corpusDirInput: state.corpusDirInput,
+        activeDocId: state.activeDocId,
         fontSizeStep: state.fontSizeStep,
         activeColor: state.activeColor,
         aiProvider: state.aiProvider,
         aiGroundingMode: state.aiGroundingMode,
+        aiMultiDocScope: state.aiMultiDocScope,
       }),
       onRehydrateStorage: () => (state) => {
         if (!state) return;
