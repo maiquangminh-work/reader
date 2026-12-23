@@ -1,0 +1,498 @@
+import { useEffect, useRef, useState } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
+import {
+  CheckCircle2,
+  Mic,
+  Send,
+  Sparkles,
+  Square,
+  ThumbsDown,
+  ThumbsUp,
+  Volume2,
+  VolumeX,
+  X,
+} from 'lucide-react';
+import { Link } from 'react-router-dom';
+import {
+  sendPersonalModelChat,
+  transcribeAudio,
+  type VoiceAction,
+} from '../services/voiceApi.ts';
+import { useAiLabStore } from '../features/ailab/useAiLabStore.ts';
+import {
+  getLocalTodayKey,
+  useTasksStore,
+} from '../features/tasks/useTasksStore.ts';
+import { useCalendarStore } from '../features/calendar/useCalendarStore.ts';
+
+interface VoiceTurn {
+  id: string;
+  role: 'user' | 'assistant' | 'error';
+  text: string;
+  userPrompt?: string;
+  action?: VoiceAction;
+  feedback?: 'good' | 'fixed';
+}
+
+function speakVietnamese(text: string): void {
+  if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+  try {
+    window.speechSynthesis.cancel();
+    const utter = new SpeechSynthesisUtterance(text);
+    utter.lang = 'vi-VN';
+    const voices = window.speechSynthesis.getVoices();
+    const viVoice = voices.find((v) => v.lang.toLowerCase().startsWith('vi'));
+    if (viVoice) utter.voice = viVoice;
+    utter.rate = 1.04;
+    window.speechSynthesis.speak(utter);
+  } catch {
+    // Ignore TTS unsupported errors
+  }
+}
+
+export function VoiceOrb() {
+  const models = useAiLabStore((s) => s.models);
+  const voiceSamples = useAiLabStore((s) => s.voiceSamples);
+  const activeModelId = useAiLabStore((s) => s.activeModelId);
+  const setActiveModelId = useAiLabStore((s) => s.setActiveModelId);
+  const addTrainingExample = useAiLabStore((s) => s.addTrainingExample);
+
+  const [isOpen, setIsOpen] = useState(false);
+  const [isRecording, setIsRecording] = useState(false);
+  const [isBusy, setIsBusy] = useState(false);
+  const [ttsEnabled, setTtsEnabled] = useState(true);
+  const [textInput, setTextInput] = useState('');
+  const [turns, setTurns] = useState<VoiceTurn[]>([]);
+  const [teachingId, setTeachingId] = useState<string | null>(null);
+  const [teachDraft, setTeachDraft] = useState('');
+
+  const recorderRef = useRef<MediaRecorder | null>(null);
+  const streamRef = useRef<MediaStream | null>(null);
+  const chunksRef = useRef<Blob[]>([]);
+  const endRef = useRef<HTMLDivElement | null>(null);
+
+  const activeModel =
+    models.find((m) => m.id === activeModelId) ?? models[0] ?? null;
+
+  useEffect(() => {
+    endRef.current?.scrollIntoView({ behavior: 'smooth' });
+  }, [turns.length, isBusy]);
+
+  useEffect(() => {
+    return () => {
+      streamRef.current?.getTracks().forEach((t) => t.stop());
+      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+        window.speechSynthesis.cancel();
+      }
+    };
+  }, []);
+
+  const executeAction = async (action: VoiceAction | undefined) => {
+    if (!action) return;
+    if (action.type === 'create_task') {
+      await useTasksStore.getState().addTask({
+        title: action.title,
+        dueDate: action.dueDate ?? getLocalTodayKey(),
+        priority: action.priority ?? 'medium',
+        notes: action.notes,
+      });
+    } else if (action.type === 'create_event') {
+      await useCalendarStore.getState().addEvent({
+        title: action.title,
+        dateKey: action.dateKey,
+        startTime: action.startTime,
+        endTime: action.endTime,
+        description: action.notes,
+      });
+    }
+  };
+
+  const handleUserPrompt = async (rawText: string) => {
+    const clean = rawText.trim();
+    if (!clean || !activeModel || isBusy) return;
+
+    const userTurn: VoiceTurn = {
+      id: `vu-${Date.now()}`,
+      role: 'user',
+      text: clean,
+    };
+    const history = turns
+      .filter((t) => t.role === 'user' || t.role === 'assistant')
+      .slice(-8)
+      .map((t) => ({ role: t.role as 'user' | 'assistant', content: t.text }));
+
+    setTurns((prev) => [...prev, userTurn]);
+    setIsBusy(true);
+
+    try {
+      const modelSamples = voiceSamples
+        .filter((s) => s.modelId === activeModel.id)
+        .slice(-12)
+        .map((s) => ({ transcript: s.transcript, label: s.label }));
+
+      const res = await sendPersonalModelChat({
+        message: clean,
+        history,
+        modelConfig: {
+          name: activeModel.name,
+          systemPrompt: activeModel.systemPrompt,
+          knowledge: activeModel.knowledge,
+          examples: activeModel.examples.map((e) => ({
+            input: e.input,
+            output: e.output,
+          })),
+          voiceSamples: modelSamples,
+        },
+        allowActions: true,
+        todayKey: getLocalTodayKey(),
+      });
+
+      await executeAction(res.action);
+
+      setTurns((prev) => [
+        ...prev,
+        {
+          id: `va-${Date.now()}`,
+          role: 'assistant',
+          text: res.reply,
+          userPrompt: clean,
+          action: res.action,
+        },
+      ]);
+
+      if (ttsEnabled) {
+        speakVietnamese(res.reply);
+      }
+    } catch (err) {
+      setTurns((prev) => [
+        ...prev,
+        {
+          id: `ve-${Date.now()}`,
+          role: 'error',
+          text: err instanceof Error ? err.message : 'Không thể xử lý yêu cầu.',
+        },
+      ]);
+    } finally {
+      setIsBusy(false);
+    }
+  };
+
+  const stopRecording = () => {
+    recorderRef.current?.stop();
+    setIsRecording(false);
+  };
+
+  const startRecording = async () => {
+    if (isBusy) return;
+    if (!navigator.mediaDevices?.getUserMedia) {
+      setTurns((prev) => [
+        ...prev,
+        {
+          id: `ve-${Date.now()}`,
+          role: 'error',
+          text: 'Trình duyệt không hỗ trợ micro. Hãy gõ lệnh ở ô bên dưới.',
+        },
+      ]);
+      return;
+    }
+
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      streamRef.current = stream;
+      chunksRef.current = [];
+      const recorder = new MediaRecorder(stream);
+      recorderRef.current = recorder;
+
+      recorder.ondataavailable = (e) => {
+        if (e.data.size > 0) chunksRef.current.push(e.data);
+      };
+
+      recorder.onstop = () => {
+        stream.getTracks().forEach((t) => t.stop());
+        streamRef.current = null;
+        const mimeType = recorder.mimeType || 'audio/webm';
+        const blob = new Blob(chunksRef.current, { type: mimeType });
+        if (blob.size < 400) return;
+
+        setIsBusy(true);
+        void transcribeAudio(blob)
+          .then((res) => {
+            setIsBusy(false);
+            return handleUserPrompt(res.transcript);
+          })
+          .catch((err) => {
+            setIsBusy(false);
+            setTurns((prev) => [
+              ...prev,
+              {
+                id: `ve-${Date.now()}`,
+                role: 'error',
+                text:
+                  err instanceof Error
+                    ? err.message
+                    : 'Không thể nhận diện giọng nói.',
+              },
+            ]);
+          });
+      };
+
+      recorder.start();
+      setIsRecording(true);
+    } catch {
+      setTurns((prev) => [
+        ...prev,
+        {
+          id: `ve-${Date.now()}`,
+          role: 'error',
+          text: 'Chưa được cấp quyền micro trên thiết bị này.',
+        },
+      ]);
+    }
+  };
+
+  const handleFeedbackGood = async (turn: VoiceTurn) => {
+    if (!activeModel || !turn.userPrompt) return;
+    await addTrainingExample(
+      activeModel.id,
+      turn.userPrompt,
+      turn.text,
+      'feedback-good'
+    );
+    setTurns((prev) =>
+      prev.map((t) => (t.id === turn.id ? { ...t, feedback: 'good' } : t))
+    );
+  };
+
+  const handleSaveFix = async (turn: VoiceTurn) => {
+    if (!activeModel || !turn.userPrompt || !teachDraft.trim()) return;
+    await addTrainingExample(
+      activeModel.id,
+      turn.userPrompt,
+      teachDraft.trim(),
+      'feedback-fix'
+    );
+    setTurns((prev) =>
+      prev.map((t) => (t.id === turn.id ? { ...t, feedback: 'fixed' } : t))
+    );
+    setTeachingId(null);
+    setTeachDraft('');
+  };
+
+  return (
+    <>
+      <AnimatePresence>
+        {isOpen && (
+          <motion.section
+            className="voice-panel"
+            aria-label="Trợ lý giọng nói"
+            initial={{ opacity: 0, scale: 0.92, y: 14 }}
+            animate={{ opacity: 1, scale: 1, y: 0 }}
+            exit={{ opacity: 0, scale: 0.94, y: 10 }}
+            transition={{ type: 'spring', stiffness: 420, damping: 32 }}
+          >
+            <div className="voice-panel-header">
+              <select
+                className="voice-model-select"
+                value={activeModel?.id ?? ''}
+                onChange={(e) => setActiveModelId(e.target.value)}
+                aria-label="Chọn model cá nhân"
+              >
+                {models.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.name}
+                  </option>
+                ))}
+              </select>
+
+              <button
+                type="button"
+                className="icon-btn-sm"
+                onClick={() => {
+                  setTtsEnabled((v) => !v);
+                  if (ttsEnabled && 'speechSynthesis' in window) {
+                    window.speechSynthesis.cancel();
+                  }
+                }}
+                title={ttsEnabled ? 'Tắt đọc trả lời' : 'Bật đọc trả lời (TTS)'}
+              >
+                {ttsEnabled ? <Volume2 size={16} /> : <VolumeX size={16} />}
+              </button>
+
+              <Link
+                to="/ai-lab"
+                className="hub-link"
+                onClick={() => setIsOpen(false)}
+                title="Mở AI Lab để huấn luyện model"
+              >
+                AI Lab
+              </Link>
+
+              <button
+                type="button"
+                className="icon-btn-sm"
+                onClick={() => setIsOpen(false)}
+                aria-label="Đóng"
+              >
+                <X size={16} />
+              </button>
+            </div>
+
+            <div className="voice-panel-body">
+              {turns.length === 0 ? (
+                <div className="voice-empty-hint">
+                  <Sparkles size={20} style={{ color: 'var(--rose-accent)', marginBottom: 6 }} />
+                  <p style={{ margin: 0 }}>
+                    Bấm micro để nói lệnh tự nhiên:
+                    <br />
+                    <em>“Nhắc tôi 8 giờ tối nay đọc xong chương 3”</em>
+                    <br />
+                    hoặc <em>“Đặt lịch họp 10 giờ sáng mai”</em>
+                  </p>
+                </div>
+              ) : (
+                turns.map((turn) => (
+                  <div key={turn.id} className={`voice-msg is-${turn.role}`}>
+                    <div>{turn.text}</div>
+
+                    {turn.action && (
+                      <Link
+                        to={turn.action.type === 'create_task' ? '/tasks' : '/calendar'}
+                        className="voice-action-chip"
+                        onClick={() => setIsOpen(false)}
+                      >
+                        <CheckCircle2 size={12} />
+                        {turn.action.type === 'create_task'
+                          ? `Đã thêm việc: ${turn.action.title}`
+                          : `Đã đặt lịch: ${turn.action.startTime} ${turn.action.title}`}
+                      </Link>
+                    )}
+
+                    {turn.role === 'assistant' && turn.userPrompt && (
+                      <div className="voice-feedback-row">
+                        <button
+                          type="button"
+                          className={`voice-fb-btn ${turn.feedback === 'good' ? 'is-saved' : ''}`}
+                          onClick={() => void handleFeedbackGood(turn)}
+                        >
+                          <ThumbsUp size={11} />
+                          {turn.feedback === 'good' ? 'Đã nhớ mẫu' : 'Chuẩn'}
+                        </button>
+                        <button
+                          type="button"
+                          className={`voice-fb-btn ${turn.feedback === 'fixed' ? 'is-saved' : ''}`}
+                          onClick={() => {
+                            setTeachingId(teachingId === turn.id ? null : turn.id);
+                            setTeachDraft(turn.text);
+                          }}
+                        >
+                          <ThumbsDown size={11} />
+                          {turn.feedback === 'fixed' ? 'Đã dạy lại' : 'Sửa để dạy'}
+                        </button>
+                      </div>
+                    )}
+
+                    {teachingId === turn.id && (
+                      <div className="voice-teach-box">
+                        <textarea
+                          rows={2}
+                          value={teachDraft}
+                          onChange={(e) => setTeachDraft(e.target.value)}
+                          placeholder="Nhập câu trả lời đúng để model học theo..."
+                        />
+                        <div style={{ display: 'flex', gap: 6, justifyContent: 'flex-end' }}>
+                          <button
+                            type="button"
+                            className="voice-fb-btn"
+                            onClick={() => setTeachingId(null)}
+                          >
+                            Hủy
+                          </button>
+                          <button
+                            type="button"
+                            className="hub-btn is-primary"
+                            style={{ padding: '4px 10px', fontSize: 11.5 }}
+                            onClick={() => void handleSaveFix(turn)}
+                          >
+                            Lưu mẫu dạy
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                ))
+              )}
+              {isBusy && (
+                <div className="voice-msg is-assistant" style={{ opacity: 0.72 }}>
+                  Đang lắng nghe và xử lý...
+                </div>
+              )}
+              <div ref={endRef} />
+            </div>
+
+            <div className="voice-panel-footer">
+              <div className="voice-mic-row">
+                <span className="voice-status-text">
+                  {isRecording
+                    ? 'Đang ghi âm... bấm để gửi'
+                    : isBusy
+                      ? 'Đang suy nghĩ...'
+                      : 'Sẵn sàng nghe lệnh'}
+                </span>
+                <button
+                  type="button"
+                  className={`voice-mic-btn ${isRecording ? 'is-recording' : ''}`}
+                  disabled={isBusy}
+                  onClick={() =>
+                    isRecording ? stopRecording() : void startRecording()
+                  }
+                  aria-label={isRecording ? 'Dừng và gửi' : 'Bắt đầu ghi âm'}
+                >
+                  {isRecording ? <Square size={18} /> : <Mic size={20} />}
+                </button>
+              </div>
+
+              <form
+                className="voice-text-form"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  const val = textInput;
+                  setTextInput('');
+                  void handleUserPrompt(val);
+                }}
+              >
+                <input
+                  type="text"
+                  value={textInput}
+                  onChange={(e) => setTextInput(e.target.value)}
+                  placeholder="Hoặc gõ lệnh cho model..."
+                  disabled={isBusy}
+                />
+                <button
+                  type="submit"
+                  className="icon-btn"
+                  disabled={isBusy || !textInput.trim()}
+                  aria-label="Gửi"
+                >
+                  <Send size={16} />
+                </button>
+              </form>
+            </div>
+          </motion.section>
+        )}
+      </AnimatePresence>
+
+      <motion.button
+        type="button"
+        className={`voice-orb-btn ${isRecording ? 'is-listening' : ''}`}
+        whileTap={{ scale: 0.9 }}
+        whileHover={{ scale: 1.05 }}
+        transition={{ type: 'spring', stiffness: 460, damping: 24 }}
+        onClick={() => setIsOpen((v) => !v)}
+        aria-label={isOpen ? 'Đóng trợ lý giọng nói' : 'Mở trợ lý giọng nói'}
+        title="Trợ lý giọng nói"
+      >
+        {isOpen ? <X size={22} /> : <Mic size={23} />}
+      </motion.button>
+    </>
+  );
+}

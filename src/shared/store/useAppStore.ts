@@ -38,7 +38,8 @@ const DEFAULT_ENABLED_MODULES: Record<AppModuleId, boolean> = {
   calendar: true,
   habits: true,
   reader: true,
-  finance: true,
+  ailab: true,
+  finance: false,
   settings: true,
 };
 
@@ -92,6 +93,12 @@ export const useAppStore = create<AppPreferencesState>()(
         defaultVisibility: s.defaultVisibility,
         privacyMask: s.privacyMask,
       }),
+      onRehydrateStorage: () => (state) => {
+        if (!state) return;
+        if (typeof state.enabledModules.ailab !== 'boolean') {
+          state.setModuleEnabled('ailab', true);
+        }
+      },
     }
   )
 );

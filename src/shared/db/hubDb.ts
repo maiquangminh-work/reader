@@ -90,6 +90,40 @@ export interface HubHealthLogRecord {
   updatedAt: string;
 }
 
+export interface AiTrainingExample {
+  id: string;
+  input: string;
+  output: string;
+  source: 'manual' | 'feedback-good' | 'feedback-fix';
+  createdAt: string;
+}
+
+export interface HubAiModelRecord {
+  id: string;
+  ownerId: string;
+  visibility: VisibilityMode;
+  name: string;
+  description: string;
+  systemPrompt: string;
+  knowledge: string;
+  examples: AiTrainingExample[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface HubVoiceSampleRecord {
+  id: string;
+  ownerId: string;
+  visibility: VisibilityMode;
+  modelId: string;
+  transcript: string;
+  label: string;
+  engine?: string;
+  audioBlob?: Blob;
+  mimeType?: string;
+  createdAt: string;
+}
+
 class PersonalHubDatabase extends Dexie {
   syncMeta!: EntityTable<HubSyncMetaRecord, 'key'>;
   tasks!: EntityTable<HubTaskRecord, 'id'>;
@@ -97,6 +131,8 @@ class PersonalHubDatabase extends Dexie {
   habits!: EntityTable<HubHabitRecord, 'id'>;
   habitLogs!: EntityTable<HubHabitLogRecord, 'id'>;
   healthLogs!: EntityTable<HubHealthLogRecord, 'logDate'>;
+  aiModels!: EntityTable<HubAiModelRecord, 'id'>;
+  voiceSamples!: EntityTable<HubVoiceSampleRecord, 'id'>;
 
   constructor() {
     super('personal-hub-db');
@@ -135,6 +171,16 @@ class PersonalHubDatabase extends Dexie {
       habitLogs: 'id, habitId, ownerId, logDate, updatedAt',
       healthLogs: 'logDate, ownerId, visibility, updatedAt',
     });
+    this.version(4).stores({
+      syncMeta: 'key, updatedAt',
+      tasks: 'id, ownerId, visibility, status, dueDate, updatedAt',
+      events: 'id, ownerId, visibility, dateKey, taskId, updatedAt',
+      habits: 'id, ownerId, visibility, archived, updatedAt',
+      habitLogs: 'id, habitId, ownerId, logDate, updatedAt',
+      healthLogs: 'logDate, ownerId, visibility, updatedAt',
+      aiModels: 'id, ownerId, visibility, updatedAt',
+      voiceSamples: 'id, ownerId, visibility, modelId, label, createdAt',
+    });
   }
 }
 
@@ -158,17 +204,19 @@ export interface WorkspaceBackupPayload {
   habits?: HubHabitRecord[];
   habitLogs?: HubHabitLogRecord[];
   healthLogs?: HubHealthLogRecord[];
+  aiModels?: HubAiModelRecord[];
 }
 
 export async function exportWorkspaceBackup(): Promise<void> {
   const appState = useAppStore.getState();
   const readerState = useReaderStore.getState();
-  const [tasks, events, habits, habitLogs, healthLogs] = await Promise.all([
+  const [tasks, events, habits, habitLogs, healthLogs, aiModels] = await Promise.all([
     hubDb.tasks.toArray().catch(() => []),
     hubDb.events.toArray().catch(() => []),
     hubDb.habits.toArray().catch(() => []),
     hubDb.habitLogs.toArray().catch(() => []),
     hubDb.healthLogs.toArray().catch(() => []),
+    hubDb.aiModels.toArray().catch(() => []),
   ]);
 
   const payload: WorkspaceBackupPayload = {
@@ -189,6 +237,7 @@ export async function exportWorkspaceBackup(): Promise<void> {
     habits,
     habitLogs,
     healthLogs,
+    aiModels,
   };
 
   const blob = new Blob([JSON.stringify(payload, null, 2)], {
@@ -249,6 +298,9 @@ export async function importWorkspaceBackup(file: File): Promise<{
   }
   if (Array.isArray(parsed.healthLogs) && parsed.healthLogs.length > 0) {
     await hubDb.healthLogs.bulkPut(parsed.healthLogs);
+  }
+  if (Array.isArray(parsed.aiModels) && parsed.aiModels.length > 0) {
+    await hubDb.aiModels.bulkPut(parsed.aiModels);
   }
 
   return {

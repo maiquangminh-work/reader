@@ -2461,6 +2461,267 @@ async function buildMergedDocxBuffer(docs, frameMarks = [], inlineMarks = []) {
   return Packer.toBuffer(wrapA4WordDocument(allChildren));
 }
 
+// server/ai/voiceService.ts
+function getGeminiKey() {
+  return (process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY || "").trim();
+}
+function getGroqKey() {
+  return (process.env.GROQ_API_KEY || "").trim();
+}
+function getOpenRouterKey() {
+  return (process.env.OPENROUTER_API_KEY || "").trim();
+}
+function getMistralKey() {
+  return (process.env.MISTRAL_API_KEY || "").trim();
+}
+function stripThinking(raw) {
+  return raw.replace(/<think>[\s\S]*?<\/think>/gi, "").trim();
+}
+async function transcribeAudioBuffer(buffer, mimeType, fileName) {
+  reloadLocalEnv();
+  const groqKey = getGroqKey();
+  const cleanMime = (mimeType || "audio/webm").split(";")[0].trim();
+  if (groqKey) {
+    const form = new FormData();
+    const uint8 = new Uint8Array(buffer);
+    form.append("file", new Blob([uint8], { type: cleanMime }), fileName);
+    form.append("model", "whisper-large-v3-turbo");
+    form.append("language", "vi");
+    form.append("response_format", "json");
+    const res = await fetch("https://api.groq.com/openai/v1/audio/transcriptions", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${groqKey}` },
+      body: form
+    });
+    if (res.ok) {
+      const data = await res.json();
+      const transcript = (data.text ?? "").trim();
+      if (transcript) {
+        return { transcript, engine: "whisper-large-v3-turbo (Groq)" };
+      }
+    }
+  }
+  const geminiKey = getGeminiKey();
+  if (geminiKey) {
+    const model = "gemini-3.8-flash";
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(geminiKey)}`;
+    const res = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        contents: [
+          {
+            role: "user",
+            parts: [
+              {
+                text: "H\xE3y ch\xE9p l\u1EA1i CH\xCDNH X\xC1C t\u1EEBng t\u1EEB ti\u1EBFng Vi\u1EC7t (ho\u1EB7c ngo\u1EA1i ng\u1EEF n\u1EBFu c\xF3) trong \u0111o\u1EA1n ghi \xE2m n\xE0y. Ch\u1EC9 tr\u1EA3 v\u1EC1 v\u0103n b\u1EA3n l\u1EDDi n\xF3i thu\u1EA7n t\xFAy, kh\xF4ng th\xEAm gi\u1EA3i th\xEDch hay d\u1EA5u ngo\u1EB7c k\xE9p."
+              },
+              {
+                inline_data: {
+                  mime_type: cleanMime,
+                  data: buffer.toString("base64")
+                }
+              }
+            ]
+          }
+        ],
+        generationConfig: { temperature: 0 }
+      })
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new Error(
+        `Kh\xF4ng th\u1EC3 nh\u1EADn di\u1EC7n gi\u1ECDng n\xF3i (${data.error?.message ?? res.status}).`
+      );
+    }
+    const transcript = data.candidates?.[0]?.content?.parts?.map((p) => p.text ?? "").join("").trim() ?? "";
+    if (transcript) {
+      return { transcript, engine: `${model} (Gemini Audio)` };
+    }
+    throw new Error("Kh\xF4ng nghe r\xF5 n\u1ED9i dung trong \u0111o\u1EA1n ghi \xE2m.");
+  }
+  throw new Error(
+    "M\xE1y ch\u1EE7 ch\u01B0a c\xF3 engine chuy\u1EC3n gi\u1ECDng n\xF3i (c\u1EA7n GROQ_API_KEY ho\u1EB7c GEMINI_API_KEY)."
+  );
+}
+function buildTrainedSystemPrompt(req) {
+  const { modelConfig, allowActions, todayKey } = req;
+  const sections = [
+    `B\u1EA1n l\xE0 tr\u1EE3 l\xFD c\xE1 nh\xE2n t\xEAn "${modelConfig.name}". H\xF4m nay l\xE0 ng\xE0y ${todayKey} (m\xFAi gi\u1EDD Asia/Ho_Chi_Minh).`,
+    modelConfig.systemPrompt.trim() || "Tr\u1EA3 l\u1EDDi ng\u1EAFn g\u1ECDn, t\u1EF1 nhi\xEAn, h\u1EEFu \xEDch b\u1EB1ng ti\u1EBFng Vi\u1EC7t."
+  ];
+  if (modelConfig.knowledge?.trim()) {
+    sections.push(`TRI TH\u1EE8C & QUY T\u1EAEC RI\xCANG \u0110\xC3 N\u1EA0P:
+${modelConfig.knowledge.trim()}`);
+  }
+  if (modelConfig.voiceSamples && modelConfig.voiceSamples.length > 0) {
+    const sampleLines = modelConfig.voiceSamples.slice(-20).map((s) => `- "${s.transcript}" => nh\xE3n/\xFD \u0111\u1ECBnh: ${s.label}`).join("\n");
+    sections.push(
+      `M\u1EAAU C\xC2U GI\u1ECCNG N\xD3I \u0110\xC3 G\xC1N NH\xC3N (h\u1ECDc c\xE1ch hi\u1EC3u \xFD ng\u01B0\u1EDDi d\xF9ng):
+${sampleLines}`
+    );
+  }
+  if (modelConfig.examples && modelConfig.examples.length > 0) {
+    const exLines = modelConfig.examples.slice(-20).map((ex, i) => `V\xED d\u1EE5 ${i + 1}:
+Ng\u01B0\u1EDDi d\xF9ng: ${ex.input}
+Tr\u1EA3 l\u1EDDi chu\u1EA9n: ${ex.output}`).join("\n\n");
+    sections.push(
+      `V\xCD D\u1EE4 HU\u1EA4N LUY\u1EC6N (b\xE1m s\xE1t v\u0103n phong v\xE0 c\xE1ch tr\u1EA3 l\u1EDDi n\xE0y):
+${exLines}`
+    );
+  }
+  if (allowActions) {
+    sections.push(
+      [
+        "CH\u1EBE \u0110\u1ED8 TH\u1EF0C THI L\u1EC6NH:",
+        "B\u1EAET BU\u1ED8C ch\u1EC9 tr\u1EA3 v\u1EC1 JSON h\u1EE3p l\u1EC7 theo schema sau (kh\xF4ng k\xE8m ch\u1EEF n\xE0o ngo\xE0i JSON):",
+        '{"reply":"c\xE2u tr\u1EA3 l\u1EDDi t\u1EF1 nhi\xEAn ng\u1EAFn g\u1ECDn b\u1EB1ng ti\u1EBFng Vi\u1EC7t (ph\xF9 h\u1EE3p \u0111\u1ECDc th\xE0nh ti\u1EBFng)","intent":"chat"|"create_task"|"create_event","action":{...}}',
+        '- N\u1EBFu ng\u01B0\u1EDDi d\xF9ng mu\u1ED1n t\u1EA1o vi\u1EC7c / nh\u1EAFc vi\u1EC7c / todo: intent="create_task", action={"type":"create_task","title":"t\xEAn vi\u1EC7c ng\u1EAFn g\u1ECDn","dueDate":"YYYY-MM-DD ho\u1EB7c \u0111\u1EC3 tr\u1ED1ng","priority":"low"|"medium"|"high"|"urgent","notes":"t\xF9y ch\u1ECDn"}.',
+        '- N\u1EBFu ng\u01B0\u1EDDi d\xF9ng mu\u1ED1n \u0111\u1EB7t l\u1ECBch / h\u1EB9n gi\u1EDD / h\u1ECDp: intent="create_event", action={"type":"create_event","title":"t\xEAn s\u1EF1 ki\u1EC7n","dateKey":"YYYY-MM-DD","startTime":"HH:mm","endTime":"HH:mm","notes":"t\xF9y ch\u1ECDn"}.',
+        '- N\u1EBFu ch\u1EC9 h\u1ECFi \u0111\xE1p / tr\xF2 chuy\u1EC7n b\xECnh th\u01B0\u1EDDng: intent="chat", b\u1ECF tr\u01B0\u1EDDng action.'
+      ].join("\n")
+    );
+  }
+  return sections.join("\n\n");
+}
+function parseActionResponse(rawText, allowActions, todayKey) {
+  const cleaned = stripThinking(rawText);
+  if (!allowActions) {
+    return { reply: cleaned, intent: "chat" };
+  }
+  const fenceMatch = cleaned.match(/```(?:json)?\s*([\s\S]*?)```/i);
+  const candidate = fenceMatch ? fenceMatch[1].trim() : cleaned;
+  const start = candidate.indexOf("{");
+  const end = candidate.lastIndexOf("}");
+  if (start >= 0 && end > start) {
+    try {
+      const parsed = JSON.parse(candidate.slice(start, end + 1));
+      const reply = typeof parsed.reply === "string" && parsed.reply.trim() ? parsed.reply.trim() : "\u0110\xE3 ghi nh\u1EADn y\xEAu c\u1EA7u c\u1EE7a b\u1EA1n.";
+      if (parsed.intent === "create_task" && parsed.action) {
+        const title = typeof parsed.action.title === "string" ? parsed.action.title.trim() : "";
+        if (title) {
+          const prio = parsed.action.priority;
+          const validPrio = prio === "low" || prio === "medium" || prio === "high" || prio === "urgent" ? prio : "medium";
+          const dueDate = typeof parsed.action.dueDate === "string" && /^\d{4}-\d{2}-\d{2}$/.test(parsed.action.dueDate.trim()) ? parsed.action.dueDate.trim() : void 0;
+          return {
+            reply,
+            intent: "create_task",
+            action: {
+              type: "create_task",
+              title,
+              dueDate,
+              priority: validPrio,
+              notes: typeof parsed.action.notes === "string" ? parsed.action.notes.trim() || void 0 : void 0
+            }
+          };
+        }
+      }
+      if (parsed.intent === "create_event" && parsed.action) {
+        const title = typeof parsed.action.title === "string" ? parsed.action.title.trim() : "";
+        if (title) {
+          const dateKey = typeof parsed.action.dateKey === "string" && /^\d{4}-\d{2}-\d{2}$/.test(parsed.action.dateKey.trim()) ? parsed.action.dateKey.trim() : todayKey;
+          const startTime = typeof parsed.action.startTime === "string" && /^\d{2}:\d{2}$/.test(parsed.action.startTime.trim()) ? parsed.action.startTime.trim() : "09:00";
+          const endTime = typeof parsed.action.endTime === "string" && /^\d{2}:\d{2}$/.test(parsed.action.endTime.trim()) ? parsed.action.endTime.trim() : "10:00";
+          return {
+            reply,
+            intent: "create_event",
+            action: {
+              type: "create_event",
+              title,
+              dateKey,
+              startTime,
+              endTime,
+              notes: typeof parsed.action.notes === "string" ? parsed.action.notes.trim() || void 0 : void 0
+            }
+          };
+        }
+      }
+      return { reply, intent: "chat" };
+    } catch {
+    }
+  }
+  return { reply: cleaned, intent: "chat" };
+}
+async function runPersonalModelChat(req) {
+  reloadLocalEnv();
+  const allowActions = Boolean(req.allowActions);
+  const system = buildTrainedSystemPrompt(req);
+  const turns = [
+    ...(req.history ?? []).slice(-10),
+    { role: "user", content: req.message.trim() }
+  ];
+  const geminiKey = getGeminiKey();
+  if (geminiKey) {
+    const model = "gemini-3.8-flash";
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(geminiKey)}`;
+    const res2 = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        systemInstruction: { parts: [{ text: system }] },
+        contents: turns.map((t) => ({
+          role: t.role === "assistant" ? "model" : "user",
+          parts: [{ text: t.content }]
+        })),
+        generationConfig: {
+          temperature: allowActions ? 0.2 : 0.45
+        }
+      })
+    });
+    const data2 = await res2.json().catch(() => ({}));
+    if (!res2.ok) {
+      throw new Error(
+        `L\u1ED7i g\u1ECDi Gemini (${data2.error?.message ?? res2.status}).`
+      );
+    }
+    const text2 = data2.candidates?.[0]?.content?.parts?.map((p) => p.text ?? "").join("").trim() ?? "";
+    const parsed2 = parseActionResponse(text2, allowActions, req.todayKey);
+    return { ...parsed2, modelUsed: model };
+  }
+  const groqKey = getGroqKey();
+  const openRouterKey = getOpenRouterKey();
+  const mistralKey = getMistralKey();
+  const compat = groqKey ? {
+    endpoint: "https://api.groq.com/openai/v1/chat/completions",
+    key: groqKey,
+    model: "qwen/qwen3.8-27b"
+  } : openRouterKey ? {
+    endpoint: "https://openrouter.ai/api/v1/chat/completions",
+    key: openRouterKey,
+    model: "openrouter/free"
+  } : mistralKey ? {
+    endpoint: "https://api.mistral.ai/v1/chat/completions",
+    key: mistralKey,
+    model: "mistral-large-latest"
+  } : null;
+  if (!compat) {
+    throw new Error(
+      "M\xE1y ch\u1EE7 ch\u01B0a c\xF3 c\u1EA5u h\xECnh AI (c\u1EA7n GEMINI_API_KEY, GROQ_API_KEY, OPENROUTER_API_KEY ho\u1EB7c MISTRAL_API_KEY)."
+    );
+  }
+  const res = await fetch(compat.endpoint, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${compat.key}`
+    },
+    body: JSON.stringify({
+      model: compat.model,
+      temperature: allowActions ? 0.2 : 0.45,
+      messages: [{ role: "system", content: system }, ...turns]
+    })
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(
+      `L\u1ED7i g\u1ECDi AI (${data.error?.message ?? res.status}).`
+    );
+  }
+  const text = data.choices?.[0]?.message?.content?.trim() ?? "";
+  const parsed = parseActionResponse(text, allowActions, req.todayKey);
+  return { ...parsed, modelUsed: compat.model };
+}
+
 // server/middleware/auth.ts
 import crypto2 from "node:crypto";
 import { createClient } from "@supabase/supabase-js";
@@ -2806,6 +3067,34 @@ var aiAnalyzeSchema = z.object({
   document: aiDocSchema,
   documents: z.array(aiDocSchema).max(30).optional()
 });
+var voiceChatSchema = z.object({
+  message: z.string().min(1).max(4e3),
+  history: z.array(
+    z.object({
+      role: z.enum(["user", "assistant"]),
+      content: z.string().max(4e3)
+    })
+  ).max(20).optional(),
+  modelConfig: z.object({
+    name: z.string().min(1).max(120),
+    systemPrompt: z.string().max(6e3),
+    knowledge: z.string().max(2e4).optional(),
+    examples: z.array(
+      z.object({
+        input: z.string().max(2e3),
+        output: z.string().max(2e3)
+      })
+    ).max(50).optional(),
+    voiceSamples: z.array(
+      z.object({
+        transcript: z.string().max(1e3),
+        label: z.string().max(120)
+      })
+    ).max(50).optional()
+  }),
+  allowActions: z.boolean().optional(),
+  todayKey: z.string().regex(/^\d{4}-\d{2}-\d{2}$/)
+});
 function validateBody(schema) {
   return (req, res, next) => {
     const parsed = schema.safeParse(req.body);
@@ -2897,6 +3186,19 @@ var upload = multer({
   storage,
   limits: { fileSize: 50 * 1024 * 1024 }
 });
+var audioUpload = multer({
+  storage,
+  limits: { fileSize: 15 * 1024 * 1024 }
+});
+var ALLOWED_AUDIO_EXTS = /* @__PURE__ */ new Set([
+  ".webm",
+  ".mp4",
+  ".m4a",
+  ".mp3",
+  ".wav",
+  ".ogg",
+  ".aac"
+]);
 function isPathWithinDirectory(targetPath, rootDir) {
   const resolvedRoot = path3.resolve(rootDir);
   const resolvedTarget = path3.resolve(targetPath);
@@ -2956,6 +3258,7 @@ app.get("/api/health", (_req, res) => {
 app.use("/api/library", apiLimiter, requireAllowedUser);
 app.use("/api/documents", apiLimiter, requireAllowedUser);
 app.use("/api/ai", apiLimiter, requireAllowedUser);
+app.use("/api/voice", apiLimiter, requireAllowedUser);
 app.get("/api/library/tree", async (req, res) => {
   const allowedRoot = getLocalCorpusDir();
   if (isProductionCloud() || !allowedRoot) {
@@ -3222,6 +3525,54 @@ data: ${JSON.stringify(data)}
       sendEvent("error", { error: message });
     } finally {
       if (!closed) res.end();
+    }
+  }
+);
+app.post(
+  "/api/voice/transcribe",
+  aiLimiter,
+  audioUpload.single("audio"),
+  async (req, res) => {
+    const file = req.file;
+    if (!file) {
+      res.status(400).json({ error: "Ch\u01B0a nh\u1EADn \u0111\u01B0\u1EE3c t\u1EC7p \xE2m thanh." });
+      return;
+    }
+    const originalName = path3.basename(file.originalname || "voice.webm");
+    const ext = path3.extname(originalName).toLowerCase() || ".webm";
+    try {
+      if (!ALLOWED_AUDIO_EXTS.has(ext)) {
+        res.status(400).json({
+          error: `\u0110\u1ECBnh d\u1EA1ng \xE2m thanh ${ext} ch\u01B0a \u0111\u01B0\u1EE3c h\u1ED7 tr\u1EE3.`
+        });
+        return;
+      }
+      const buffer = await fs2.readFile(file.path);
+      const result = await transcribeAudioBuffer(
+        buffer,
+        file.mimetype || "audio/webm",
+        originalName
+      );
+      res.json(result);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Kh\xF4ng th\u1EC3 x\u1EED l\xFD t\u1EC7p \xE2m thanh.";
+      res.status(400).json({ error: msg });
+    } finally {
+      await fs2.unlink(file.path).catch(() => void 0);
+    }
+  }
+);
+app.post(
+  "/api/voice/chat",
+  aiLimiter,
+  validateBody(voiceChatSchema),
+  async (req, res) => {
+    try {
+      const result = await runPersonalModelChat(req.body);
+      res.json(result);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Kh\xF4ng th\u1EC3 ph\u1EA3n h\u1ED3i t\u1EEB model AI.";
+      res.status(400).json({ error: msg });
     }
   }
 );

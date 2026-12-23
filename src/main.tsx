@@ -4,6 +4,7 @@ import { App } from './App.tsx';
 import './shared/styles/tokens.css';
 import './shared/styles/shell.css';
 import './features/tasks/tasks.css';
+import './features/ailab/voice.css';
 import './styles.css';
 
 const rootEl = document.getElementById('root');

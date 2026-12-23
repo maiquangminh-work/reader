@@ -13,6 +13,7 @@ import {
   Plus,
   Search,
   Settings,
+  Sparkles,
   Sun,
   Timer,
   Wallet,
@@ -29,9 +30,11 @@ import { usePomodoroStore } from '../shared/store/usePomodoroStore.ts';
 import { useTasksStore } from '../features/tasks/useTasksStore.ts';
 import { useCalendarStore } from '../features/calendar/useCalendarStore.ts';
 import { useHabitsStore } from '../features/habits/useHabitsStore.ts';
+import { useAiLabStore } from '../features/ailab/useAiLabStore.ts';
 import { CommandPalette } from './CommandPalette.tsx';
 import { PomodoroBar } from './PomodoroBar.tsx';
 import { QuickCaptureModal } from './QuickCaptureModal.tsx';
+import { VoiceOrb } from './VoiceOrb.tsx';
 
 function ModuleNavIcon({ id, size = 17 }: { id: AppModuleId; size?: number }) {
   switch (id) {
@@ -45,6 +48,8 @@ function ModuleNavIcon({ id, size = 17 }: { id: AppModuleId; size?: number }) {
       return <Activity size={size} />;
     case 'reader':
       return <BookOpen size={size} />;
+    case 'ailab':
+      return <Sparkles size={size} />;
     case 'finance':
       return <Wallet size={size} />;
     case 'settings':
@@ -73,6 +78,7 @@ export function AppShell({ children }: { children: ReactNode }) {
     void useTasksStore.getState().hydrate();
     void useCalendarStore.getState().hydrate();
     void useHabitsStore.getState().hydrate();
+    void useAiLabStore.getState().hydrate();
   }, []);
 
   useEffect(() => {
@@ -430,6 +436,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       <CommandPalette />
       <QuickCaptureModal />
       <PomodoroBar />
+      <VoiceOrb />
     </div>
   );
 }

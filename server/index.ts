@@ -24,6 +24,11 @@ import {
   type AIAnalyzeRequest,
   type AIGroundingMode,
 } from './ai/aiService.ts';
+import {
+  runPersonalModelChat,
+  transcribeAudioBuffer,
+  type VoiceChatRequest,
+} from './ai/voiceService.ts';
 import { isProductionCloud, requireAllowedUser } from './middleware/auth.ts';
 import { aiLimiter, apiLimiter, uploadLimiter } from './middleware/rateLimit.ts';
 import { validateUploadedFileMagicBytes } from './middleware/uploadSecurity.ts';
@@ -33,6 +38,7 @@ import {
   exportMergedDocxSchema,
   openLocalSchema,
   validateBody,
+  voiceChatSchema,
 } from './middleware/validate.ts';
 
 reloadLocalEnv();
@@ -130,6 +136,21 @@ const upload = multer({
   limits: { fileSize: 50 * 1024 * 1024 },
 });
 
+const audioUpload = multer({
+  storage,
+  limits: { fileSize: 15 * 1024 * 1024 },
+});
+
+const ALLOWED_AUDIO_EXTS = new Set([
+  '.webm',
+  '.mp4',
+  '.m4a',
+  '.mp3',
+  '.wav',
+  '.ogg',
+  '.aac',
+]);
+
 function isPathWithinDirectory(targetPath: string, rootDir: string): boolean {
   const resolvedRoot = path.resolve(rootDir);
   const resolvedTarget = path.resolve(targetPath);
@@ -202,6 +223,7 @@ app.get('/api/health', (_req, res) => {
 app.use('/api/library', apiLimiter, requireAllowedUser);
 app.use('/api/documents', apiLimiter, requireAllowedUser);
 app.use('/api/ai', apiLimiter, requireAllowedUser);
+app.use('/api/voice', apiLimiter, requireAllowedUser);
 
 app.get('/api/library/tree', async (req, res) => {
   const allowedRoot = getLocalCorpusDir();
@@ -538,6 +560,60 @@ app.post(
       sendEvent('error', { error: message });
     } finally {
       if (!closed) res.end();
+    }
+  }
+);
+
+app.post(
+  '/api/voice/transcribe',
+  aiLimiter,
+  audioUpload.single('audio'),
+  async (req, res) => {
+    const file = req.file;
+    if (!file) {
+      res.status(400).json({ error: 'Chưa nhận được tệp âm thanh.' });
+      return;
+    }
+
+    const originalName = path.basename(file.originalname || 'voice.webm');
+    const ext = path.extname(originalName).toLowerCase() || '.webm';
+
+    try {
+      if (!ALLOWED_AUDIO_EXTS.has(ext)) {
+        res.status(400).json({
+          error: `Định dạng âm thanh ${ext} chưa được hỗ trợ.`,
+        });
+        return;
+      }
+      const buffer = await fs.readFile(file.path);
+      const result = await transcribeAudioBuffer(
+        buffer,
+        file.mimetype || 'audio/webm',
+        originalName
+      );
+      res.json(result);
+    } catch (err) {
+      const msg =
+        err instanceof Error ? err.message : 'Không thể xử lý tệp âm thanh.';
+      res.status(400).json({ error: msg });
+    } finally {
+      await fs.unlink(file.path).catch(() => undefined);
+    }
+  }
+);
+
+app.post(
+  '/api/voice/chat',
+  aiLimiter,
+  validateBody(voiceChatSchema),
+  async (req, res) => {
+    try {
+      const result = await runPersonalModelChat(req.body as VoiceChatRequest);
+      res.json(result);
+    } catch (err) {
+      const msg =
+        err instanceof Error ? err.message : 'Không thể phản hồi từ model AI.';
+      res.status(400).json({ error: msg });
     }
   }
 );

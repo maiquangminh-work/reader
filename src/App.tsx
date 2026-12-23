@@ -7,6 +7,7 @@ import { TasksPage } from './features/tasks/TasksPage.tsx';
 import { CalendarPage } from './features/calendar/CalendarPage.tsx';
 import { HabitsPage } from './features/habits/HabitsPage.tsx';
 import { ReaderPage } from './features/reader/ReaderPage.tsx';
+import { AiLabPage } from './features/ailab/AiLabPage.tsx';
 import { SettingsPage } from './features/settings/SettingsPage.tsx';
 import { ModulePlaceholderPage } from './features/placeholders/ModulePlaceholderPage.tsx';
 
@@ -28,6 +29,7 @@ function AnimatedRoutes() {
         <Route path="/calendar" element={<CalendarPage />} />
         <Route path="/habits" element={<HabitsPage />} />
         <Route path="/reader" element={<ReaderPage />} />
+        <Route path="/ai-lab" element={<AiLabPage />} />
         <Route
           path="/finance"
           element={<ModulePlaceholderPage moduleId="finance" />}

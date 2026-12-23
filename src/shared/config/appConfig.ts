@@ -4,6 +4,7 @@ export type AppModuleId =
   | 'calendar'
   | 'habits'
   | 'reader'
+  | 'ailab'
   | 'finance'
   | 'settings';
 
@@ -82,14 +83,23 @@ export const APP_MODULES: AppModuleMeta[] = [
     phase: 'ready',
   },
   {
+    id: 'ailab',
+    label: 'AI Lab & Giọng nói',
+    shortLabel: 'AI Lab',
+    path: '/ai-lab',
+    description: 'Dạy trợ lý AI cá nhân, nạp ví dụ & gán nhãn giọng nói',
+    group: 'modules',
+    phase: 'ready',
+    mobilePrimary: true,
+  },
+  {
     id: 'finance',
     label: 'Tài chính cá nhân',
     shortLabel: 'Tài chính',
     path: '/finance',
-    description: 'Ví riêng & quỹ chung, thu–chi, ngân sách & quét hóa đơn',
+    description: 'Tạm dừng — bật lại trong Cài đặt khi cần',
     group: 'modules',
     phase: 'phase-3',
-    mobilePrimary: true,
   },
   {
     id: 'settings',

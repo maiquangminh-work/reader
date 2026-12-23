@@ -92,6 +92,44 @@ export const aiAnalyzeSchema = z.object({
   documents: z.array(aiDocSchema).max(30).optional(),
 });
 
+export const voiceChatSchema = z.object({
+  message: z.string().min(1).max(4_000),
+  history: z
+    .array(
+      z.object({
+        role: z.enum(['user', 'assistant']),
+        content: z.string().max(4_000),
+      })
+    )
+    .max(20)
+    .optional(),
+  modelConfig: z.object({
+    name: z.string().min(1).max(120),
+    systemPrompt: z.string().max(6_000),
+    knowledge: z.string().max(20_000).optional(),
+    examples: z
+      .array(
+        z.object({
+          input: z.string().max(2_000),
+          output: z.string().max(2_000),
+        })
+      )
+      .max(50)
+      .optional(),
+    voiceSamples: z
+      .array(
+        z.object({
+          transcript: z.string().max(1_000),
+          label: z.string().max(120),
+        })
+      )
+      .max(50)
+      .optional(),
+  }),
+  allowActions: z.boolean().optional(),
+  todayKey: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+});
+
 export function validateBody<T extends z.ZodTypeAny>(schema: T) {
   return (req: Request, res: Response, next: NextFunction): void => {
     const parsed = schema.safeParse(req.body);

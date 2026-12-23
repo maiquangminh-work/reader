@@ -1,0 +1,439 @@
+/* Floating Voice Orb & AI Lab Studio (Soft Organic Editorial Design) */
+
+.voice-orb-btn {
+  position: fixed;
+  right: 22px;
+  bottom: 22px;
+  width: 56px;
+  height: 56px;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  background: radial-gradient(
+    circle at 30% 30%,
+    color-mix(in srgb, var(--rose-accent) 78%, #ffffff) 0%,
+    var(--rose-accent) 62%,
+    var(--rose-accent-hover) 100%
+  );
+  color: var(--rose-ink-on-accent);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  z-index: 170;
+  box-shadow:
+    0 12px 28px -8px color-mix(in srgb, var(--rose-accent) 62%, transparent),
+    0 4px 12px -2px rgba(43, 27, 34, 0.2);
+}
+
+.voice-orb-btn::after {
+  content: '';
+  position: absolute;
+  inset: -6px;
+  border-radius: 50%;
+  border: 2px solid color-mix(in srgb, var(--rose-accent) 36%, transparent);
+  opacity: 0;
+  pointer-events: none;
+}
+
+.voice-orb-btn.is-listening::after {
+  opacity: 1;
+  animation: orbPulse 1.5s var(--ease-out) infinite;
+}
+
+@keyframes orbPulse {
+  0% {
+    transform: scale(0.92);
+    opacity: 0.85;
+  }
+  100% {
+    transform: scale(1.38);
+    opacity: 0;
+  }
+}
+
+.voice-panel {
+  position: fixed;
+  right: 22px;
+  bottom: 88px;
+  width: min(368px, calc(100vw - 24px));
+  max-height: min(560px, calc(100dvh - 120px));
+  background: color-mix(in srgb, var(--bg-surface) 92%, transparent);
+  backdrop-filter: blur(22px) saturate(1.6);
+  -webkit-backdrop-filter: blur(22px) saturate(1.6);
+  border: 1px solid var(--border-medium);
+  border-radius: var(--radius-xl);
+  box-shadow: var(--shadow-float);
+  z-index: 175;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  transform-origin: bottom right;
+}
+
+.voice-panel-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 12px 14px;
+  border-bottom: 1px solid var(--border-light);
+}
+
+.voice-model-select {
+  flex: 1;
+  min-width: 0;
+  padding: 6px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--border-light);
+  background: var(--bg-desk);
+  color: var(--ink-primary);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.voice-panel-body {
+  flex: 1;
+  min-height: 180px;
+  overflow-y: auto;
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.voice-empty-hint {
+  margin: auto 0;
+  text-align: center;
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--ink-muted);
+  padding: 10px 6px;
+}
+
+.voice-msg {
+  padding: 10px 13px;
+  border-radius: var(--radius-md);
+  font-size: 13px;
+  line-height: 1.5;
+  max-width: 92%;
+  word-break: break-word;
+}
+
+.voice-msg.is-user {
+  align-self: flex-end;
+  background: var(--rose-soft);
+  color: var(--ink-primary);
+  border-bottom-right-radius: 6px;
+}
+
+.voice-msg.is-assistant {
+  align-self: flex-start;
+  background: var(--bg-desk);
+  border: 1px solid var(--border-light);
+  color: var(--ink-primary);
+  border-bottom-left-radius: 6px;
+}
+
+.voice-msg.is-error {
+  align-self: stretch;
+  max-width: 100%;
+  background: var(--danger-bg);
+  border: 1px solid var(--danger-border);
+  color: var(--danger-ink);
+  font-size: 12.5px;
+}
+
+.voice-action-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 8px;
+  padding: 5px 10px;
+  border-radius: 999px;
+  background: var(--ok-bg);
+  color: var(--ok-ink);
+  font-size: 11.5px;
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.voice-feedback-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 8px;
+  flex-wrap: wrap;
+}
+
+.voice-fb-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--border-light);
+  background: var(--bg-surface);
+  color: var(--ink-muted);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: transform 140ms var(--ease-out), border-color 140ms var(--ease-out), color 140ms var(--ease-out);
+}
+
+.voice-fb-btn:active {
+  transform: scale(0.94);
+}
+
+.voice-fb-btn.is-saved {
+  background: var(--ok-bg);
+  border-color: transparent;
+  color: var(--ok-ink);
+}
+
+.voice-teach-box {
+  margin-top: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.voice-teach-box textarea {
+  width: 100%;
+  padding: 7px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-medium);
+  background: var(--bg-surface);
+  color: var(--ink-primary);
+  font-size: 12.5px;
+  resize: vertical;
+}
+
+.voice-panel-footer {
+  border-top: 1px solid var(--border-light);
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  background: color-mix(in srgb, var(--bg-rail) 65%, transparent);
+}
+
+.voice-mic-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.voice-mic-btn {
+  position: relative;
+  width: 48px;
+  height: 48px;
+  border-radius: 50%;
+  border: none;
+  background: var(--rose-accent);
+  color: var(--rose-ink-on-accent);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: transform 150ms var(--ease-out), background-color 150ms var(--ease-out);
+}
+
+.voice-mic-btn:active:not(:disabled) {
+  transform: scale(0.9);
+}
+
+.voice-mic-btn.is-recording {
+  background: var(--danger-ink);
+  color: #ffffff;
+  animation: micBeat 1.1s ease-in-out infinite;
+}
+
+.voice-mic-btn:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+@keyframes micBeat {
+  0%, 100% {
+    transform: scale(1);
+  }
+  50% {
+    transform: scale(1.07);
+  }
+}
+
+.voice-status-text {
+  flex: 1;
+  font-size: 12.5px;
+  color: var(--ink-secondary);
+}
+
+.voice-text-form {
+  display: flex;
+  gap: 6px;
+}
+
+.voice-text-form input {
+  flex: 1;
+  min-width: 0;
+  padding: 8px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--border-light);
+  background: var(--bg-surface);
+  color: var(--ink-primary);
+  font-size: 13px;
+}
+
+/* AI Lab Studio Page */
+.ailab-grid {
+  display: grid;
+  grid-template-columns: 270px minmax(0, 1fr);
+  gap: 18px;
+  align-items: start;
+}
+
+.ailab-model-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ailab-model-item {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  width: 100%;
+  padding: 12px 14px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-light);
+  background: var(--bg-desk);
+  color: var(--ink-primary);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 150ms var(--ease-out), background-color 150ms var(--ease-out), transform 140ms var(--ease-out);
+}
+
+.ailab-model-item:active {
+  transform: scale(0.98);
+}
+
+.ailab-model-item.is-active {
+  border-color: var(--rose-accent);
+  background: var(--rose-soft);
+}
+
+.ailab-model-item strong {
+  font-size: 13.5px;
+}
+
+.ailab-model-item span {
+  font-size: 11.5px;
+  color: var(--ink-muted);
+}
+
+.ailab-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 14px;
+}
+
+.ailab-field label {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink-secondary);
+}
+
+.ailab-field input,
+.ailab-field textarea,
+.ailab-field select {
+  padding: 9px 12px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-medium);
+  background: var(--bg-desk);
+  color: var(--ink-primary);
+  font-size: 13.5px;
+  line-height: 1.5;
+}
+
+.ailab-example-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px 14px;
+  border-radius: var(--radius-md);
+  background: var(--bg-desk);
+  border: 1px solid var(--border-light);
+}
+
+.ailab-example-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.ailab-sample-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 14px;
+  border-radius: var(--radius-md);
+  background: var(--bg-desk);
+  border: 1px solid var(--border-light);
+}
+
+.ailab-sample-card audio {
+  width: 100%;
+  height: 36px;
+}
+
+.ailab-chat-box {
+  min-height: 280px;
+  max-height: 400px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px;
+  border-radius: var(--radius-md);
+  background: var(--bg-desk);
+  border: 1px solid var(--border-light);
+  margin-bottom: 12px;
+}
+
+/* Shift PomodoroBar slightly left when VoiceOrb sits at bottom-right */
+.pomo-floating {
+  right: 92px;
+}
+
+@media (max-width: 960px) {
+  .ailab-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .voice-orb-btn {
+    right: 14px;
+    bottom: calc(82px + env(safe-area-inset-bottom));
+    width: 52px;
+    height: 52px;
+  }
+
+  .voice-panel {
+    right: 12px;
+    left: 12px;
+    width: auto;
+    bottom: calc(144px + env(safe-area-inset-bottom));
+    max-height: calc(100dvh - 210px);
+    transform-origin: bottom center;
+  }
+
+  .pomo-floating {
+    right: 12px;
+    left: 12px;
+    bottom: calc(144px + env(safe-area-inset-bottom));
+  }
+}

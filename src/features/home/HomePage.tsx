@@ -11,6 +11,7 @@ import {
   Pause,
   Play,
   ShieldCheck,
+  Sparkles,
   Wallet,
 } from 'lucide-react';
 import { Link, useNavigate } from 'react-router-dom';
@@ -34,6 +35,8 @@ function ModuleIcon({ id, size = 18 }: { id: AppModuleId; size?: number }) {
       return <Activity size={size} />;
     case 'reader':
       return <BookOpen size={size} />;
+    case 'ailab':
+      return <Sparkles size={size} />;
     case 'finance':
       return <Wallet size={size} />;
     default:

@@ -10,6 +10,7 @@ import {
   Plus,
   Search,
   Settings,
+  Sparkles,
   Sun,
   Timer,
   Wallet,
@@ -34,6 +35,8 @@ function getIcon(id: AppModuleId) {
       return <Activity size={15} />;
     case 'reader':
       return <BookOpen size={15} />;
+    case 'ailab':
+      return <Sparkles size={15} />;
     case 'finance':
       return <Wallet size={15} />;
     case 'settings':
