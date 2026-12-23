@@ -335,6 +335,7 @@ export function AiAssistantDrawer({
   const [question, setQuestion] = useState('');
   const [isLoading, setIsLoading] = useState(false);
   const [isCheckingEnv, setIsCheckingEnv] = useState(false);
+  const [providerLoadError, setProviderLoadError] = useState<string | null>(null);
   const [providers, setProviders] = useState<AIProviderStatus[]>(FALLBACK_PROVIDERS);
   const scrollEndRef = useRef<HTMLDivElement | null>(null);
   const abortRef = useRef<AbortController | null>(null);
@@ -348,13 +349,16 @@ export function AiAssistantDrawer({
 
   const loadProviders = useCallback(async () => {
     setIsCheckingEnv(true);
+    setProviderLoadError(null);
     try {
       const list = await fetchAIProviders();
       if (list.length > 0) {
         setProviders(list);
       }
-    } catch {
-      // Keep fallback metadata
+    } catch (err) {
+      setProviderLoadError(
+        err instanceof Error ? err.message : 'Chưa thể kết nối máy chủ AI.'
+      );
     } finally {
       setIsCheckingEnv(false);
     }
@@ -743,15 +747,11 @@ export function AiAssistantDrawer({
         </p>
       </div>
 
-      {/* Calm notice only if NO AI model is configured on the server */}
-      {configuredProviders.length === 0 && (
+      {/* Show calm error only if the AI provider endpoint itself rejected/failed */}
+      {providerLoadError && (
         <div className="ai-config-notice" role="status">
           <Info size={14} className="ai-config-notice-icon" />
-          <span>
-            Chưa cấu hình API key trên máy chủ. Điền{' '}
-            <code>GEMINI_API_KEY</code> vào file <code>reader/.env</code> rồi bấm
-            làm mới.
-          </span>
+          <span>{providerLoadError}</span>
         </div>
       )}
 

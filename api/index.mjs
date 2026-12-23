@@ -2469,7 +2469,7 @@ function isProductionCloud() {
   return Boolean(process.env.VERCEL || process.env.NODE_ENV === "production");
 }
 function isAuthEnforced() {
-  return isProductionCloud() || process.env.REQUIRE_AUTH === "true" || Boolean(
+  return process.env.REQUIRE_AUTH === "true" || Boolean(
     (process.env.SUPABASE_URL ?? "").trim() && (process.env.SUPABASE_ANON_KEY ?? "").trim()
   );
 }

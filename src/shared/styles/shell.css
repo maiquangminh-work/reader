@@ -8,6 +8,7 @@
   overflow: hidden;
   background: var(--bg-desk);
   color: var(--ink-primary);
+  transition: grid-template-columns 240ms var(--ease-drawer);
 }
 
 .hub-shell.is-rail-collapsed {
@@ -91,6 +92,11 @@
   color: var(--ink-muted);
   font-size: 12.5px;
   cursor: pointer;
+  transition: border-color 160ms var(--ease-out), color 160ms var(--ease-out), transform 140ms var(--ease-out);
+}
+
+.hub-cmd-trigger:active {
+  transform: scale(0.98);
 }
 
 .hub-cmd-trigger:hover {
@@ -138,9 +144,13 @@
   font-size: 13px;
   font-weight: 500;
   color: var(--ink-secondary);
-  transition: background-color 0.14s ease, color 0.14s ease;
+  transition: background-color 150ms var(--ease-out), color 150ms var(--ease-out), transform 140ms var(--ease-out);
   white-space: nowrap;
   overflow: hidden;
+}
+
+.hub-nav-link:active {
+  transform: scale(0.97);
 }
 
 .hub-nav-link:hover {
@@ -190,6 +200,11 @@
   font-size: 12.5px;
   font-weight: 500;
   cursor: pointer;
+  transition: background-color 150ms var(--ease-out), color 150ms var(--ease-out), transform 140ms var(--ease-out);
+}
+
+.hub-theme-btn:active {
+  transform: scale(0.97);
 }
 
 .hub-theme-btn:hover {
@@ -238,6 +253,35 @@
   display: flex;
   flex-direction: column;
   gap: 24px;
+}
+
+.hub-page-inner > * {
+  opacity: 0;
+  transform: translateY(8px);
+  animation: hubFadeRise 260ms var(--ease-out) forwards;
+}
+
+.hub-page-inner > *:nth-child(1) {
+  animation-delay: 0ms;
+}
+
+.hub-page-inner > *:nth-child(2) {
+  animation-delay: 45ms;
+}
+
+.hub-page-inner > *:nth-child(3) {
+  animation-delay: 85ms;
+}
+
+.hub-page-inner > *:nth-child(4) {
+  animation-delay: 120ms;
+}
+
+@keyframes hubFadeRise {
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
 }
 
 /* Home Page */
@@ -322,13 +366,19 @@
   text-decoration: none;
   color: var(--ink-primary);
   box-shadow: var(--shadow-sm);
-  transition: transform 0.14s ease, border-color 0.14s ease, box-shadow 0.14s ease;
+  transition: transform 180ms var(--ease-out), border-color 160ms var(--ease-out), box-shadow 180ms var(--ease-out), background-color 160ms var(--ease-out);
 }
 
-.home-module-card:hover {
-  transform: translateY(-2px);
-  border-color: var(--rose-accent);
-  box-shadow: var(--shadow-md);
+.home-module-card:active {
+  transform: scale(0.98);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .home-module-card:hover {
+    transform: translateY(-2px);
+    border-color: var(--rose-accent);
+    box-shadow: var(--shadow-md);
+  }
 }
 
 .home-module-card-top {
@@ -437,6 +487,11 @@
   cursor: pointer;
   text-align: left;
   width: 100%;
+  transition: border-color 150ms var(--ease-out), background-color 150ms var(--ease-out), transform 140ms var(--ease-out);
+}
+
+.home-recent-item:active {
+  transform: scale(0.985);
 }
 
 .home-recent-item:hover {
@@ -516,6 +571,11 @@
   font-weight: 600;
   text-decoration: none;
   cursor: pointer;
+  transition: transform 140ms var(--ease-out), background-color 150ms var(--ease-out), border-color 150ms var(--ease-out);
+}
+
+.hub-btn:active {
+  transform: scale(0.97);
 }
 
 .hub-btn:hover {
@@ -565,6 +625,11 @@
   font-size: 12.5px;
   font-weight: 600;
   cursor: pointer;
+  transition: transform 140ms var(--ease-out), border-color 160ms var(--ease-out), background-color 160ms var(--ease-out);
+}
+
+.theme-choice:active {
+  transform: scale(0.97);
 }
 
 .theme-choice.is-selected {
@@ -724,6 +789,16 @@
   background: var(--bg-surface);
   box-shadow: var(--shadow-md);
   text-align: center;
+  opacity: 1;
+  transform: scale(1);
+  transition: opacity 260ms var(--ease-out), transform 280ms var(--ease-out);
+}
+
+@starting-style {
+  .auth-card {
+    opacity: 0;
+    transform: scale(0.97);
+  }
 }
 
 .auth-badge {
@@ -932,6 +1007,11 @@
     text-decoration: none;
     border-radius: 8px;
     cursor: pointer;
+    transition: transform 140ms var(--ease-out), background-color 150ms var(--ease-out), color 150ms var(--ease-out);
+  }
+
+  .hub-bottom-btn:active {
+    transform: scale(0.94);
   }
 
   .hub-bottom-btn.is-active {
@@ -947,6 +1027,14 @@
     inset: 0;
     background: rgba(20, 12, 16, 0.45);
     z-index: 180;
+    opacity: 1;
+    transition: opacity 200ms var(--ease-out);
+  }
+
+  @starting-style {
+    .hub-more-backdrop {
+      opacity: 0;
+    }
   }
 
   .hub-more-sheet {
@@ -958,6 +1046,14 @@
     display: flex;
     flex-direction: column;
     gap: 8px;
+    transform: translateY(0);
+    transition: transform 320ms var(--ease-drawer);
+  }
+
+  @starting-style {
+    .hub-more-sheet {
+      transform: translateY(100%);
+    }
   }
 
   .hub-more-header {

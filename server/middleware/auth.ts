@@ -38,7 +38,6 @@ export function isProductionCloud(): boolean {
 
 function isAuthEnforced(): boolean {
   return (
-    isProductionCloud() ||
     process.env.REQUIRE_AUTH === 'true' ||
     Boolean(
       (process.env.SUPABASE_URL ?? '').trim() &&

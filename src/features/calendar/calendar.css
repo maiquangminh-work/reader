@@ -42,6 +42,11 @@
   padding: 5px 11px;
   border-radius: 6px;
   cursor: pointer;
+  transition: background-color 150ms var(--ease-out), color 150ms var(--ease-out), transform 140ms var(--ease-out);
+}
+
+.cal-view-switch button:active {
+  transform: scale(0.96);
 }
 
 .cal-view-switch button.is-active {
@@ -97,6 +102,7 @@
   gap: 4px;
   cursor: pointer;
   background: var(--bg-surface);
+  transition: background-color 150ms var(--ease-out);
 }
 
 .cal-day-cell:nth-child(7n) {
@@ -141,6 +147,11 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   width: 100%;
+  transition: transform 140ms var(--ease-out), opacity 140ms var(--ease-out);
+}
+
+.cal-event-pill:active {
+  transform: scale(0.97);
 }
 
 .cal-event-pill.color-rose {
@@ -214,6 +225,11 @@
   display: flex;
   flex-direction: column;
   gap: 2px;
+  transition: transform 140ms var(--ease-out), background-color 150ms var(--ease-out);
+}
+
+.cal-week-card:active {
+  transform: scale(0.97);
 }
 
 .cal-week-card.color-blue {

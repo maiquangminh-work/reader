@@ -60,6 +60,13 @@
   border-radius: 4px;
   background: var(--bg-tint);
   border: 1px solid transparent;
+  transition: background-color 180ms var(--ease-out), transform 140ms var(--ease-out);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .heat-cell:hover {
+    transform: scale(1.16);
+  }
 }
 
 .heat-cell.lvl-1 {
@@ -138,6 +145,11 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  transition: transform 150ms var(--ease-out), background-color 150ms var(--ease-out), border-color 150ms var(--ease-out);
+}
+
+.mood-btn:active {
+  transform: scale(0.9);
 }
 
 .mood-btn.is-selected {
