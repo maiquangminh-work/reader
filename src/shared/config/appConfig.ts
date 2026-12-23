@@ -35,8 +35,8 @@ export const APP_CONFIG = {
 export const APP_MODULES: AppModuleMeta[] = [
   {
     id: 'home',
-    label: 'Trang chủ',
-    shortLabel: 'Home',
+    label: 'Hôm nay',
+    shortLabel: 'Hôm nay',
     path: '/',
     description: 'Tổng quan hôm nay, lối tắt và trạng thái bảo mật',
     group: 'main',

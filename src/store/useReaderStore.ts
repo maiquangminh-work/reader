@@ -63,6 +63,7 @@ interface ReaderState {
   fontSizeStep: number;
   activeBlockId: string | null;
   activeSheetFilter: string | 'all';
+  readProgressByDoc: Record<string, number>;
 
   // User manual tool mode
   toolMode: ActiveToolMode;
@@ -121,6 +122,7 @@ interface ReaderState {
   adjustFontSize: (delta: number) => void;
   setActiveBlockId: (blockId: string | null) => void;
   setActiveSheetFilter: (sheet: string | 'all') => void;
+  setReadProgress: (docId: string, pct: number) => void;
 
   setToolMode: (mode: ActiveToolMode) => void;
   setActiveColor: (color: MarkColor) => void;
@@ -175,6 +177,7 @@ export const useReaderStore = create<ReaderState>()(
       fontSizeStep: 0,
       activeBlockId: null,
       activeSheetFilter: 'all',
+      readProgressByDoc: {},
 
       toolMode: 'select-text',
       activeColor: 'yellow',
@@ -393,6 +396,16 @@ export const useReaderStore = create<ReaderState>()(
         })),
       setActiveBlockId: (blockId) => set({ activeBlockId: blockId }),
       setActiveSheetFilter: (sheet) => set({ activeSheetFilter: sheet }),
+      setReadProgress: (docId, pct) => {
+        const clamped = Math.min(100, Math.max(0, Math.round(pct)));
+        if (get().readProgressByDoc[docId] === clamped) return;
+        set((state) => ({
+          readProgressByDoc: {
+            ...state.readProgressByDoc,
+            [docId]: clamped,
+          },
+        }));
+      },
 
       setToolMode: (mode) => set({ toolMode: mode }),
       setActiveColor: (color) => set({ activeColor: color }),
@@ -502,6 +515,7 @@ export const useReaderStore = create<ReaderState>()(
         aiProvider: state.aiProvider,
         aiGroundingMode: state.aiGroundingMode,
         aiMultiDocScope: state.aiMultiDocScope,
+        readProgressByDoc: state.readProgressByDoc,
       }),
       onRehydrateStorage: () => (state) => {
         if (!state) return;

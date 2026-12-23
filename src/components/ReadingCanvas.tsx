@@ -30,7 +30,7 @@ import type {
   MarkColor,
   ParsedDocument,
 } from '../types/document.ts';
-import type { ActiveToolMode, RawPreviewInfo } from '../store/useReaderStore.ts';
+import { useReaderStore, type ActiveToolMode, type RawPreviewInfo } from '../store/useReaderStore.ts';
 
 interface SelectionMiniBar {
   blockId: string;
@@ -281,6 +281,15 @@ export function ReadingCanvas({
   const [isExportingMerged, setIsExportingMerged] = useState(false);
   const [exportError, setExportError] = useState<string | null>(null);
   const viewportRef = useRef<HTMLDivElement | null>(null);
+  const activeDocIdRef = useRef<string | null>(activeDoc?.id ?? null);
+  const lastSavedPctRef = useRef<number>(-1);
+
+  useEffect(() => {
+    activeDocIdRef.current = activeDoc?.id ?? null;
+    lastSavedPctRef.current = activeDoc?.id
+      ? (useReaderStore.getState().readProgressByDoc[activeDoc.id] ?? -1)
+      : -1;
+  }, [activeDoc?.id]);
 
   useEffect(() => {
     if (!activeBlockId) return;
@@ -295,10 +304,31 @@ export function ReadingCanvas({
   }, [activeDoc?.id]);
 
   useEffect(() => {
-    const clearOnScroll = () => setMiniBar(null);
     const vp = viewportRef.current;
-    vp?.addEventListener('scroll', clearOnScroll, { passive: true });
-    return () => vp?.removeEventListener('scroll', clearOnScroll);
+    if (!vp) return;
+    let rafId = 0;
+
+    const onScroll = () => {
+      setMiniBar(null);
+      if (rafId) return;
+      rafId = window.requestAnimationFrame(() => {
+        rafId = 0;
+        const docId = activeDocIdRef.current;
+        if (!docId) return;
+        const maxScroll = Math.max(1, vp.scrollHeight - vp.clientHeight);
+        const pct = Math.min(100, Math.max(0, Math.round((vp.scrollTop / maxScroll) * 100)));
+        if (lastSavedPctRef.current < 0 || Math.abs(pct - lastSavedPctRef.current) >= 2) {
+          lastSavedPctRef.current = pct;
+          useReaderStore.getState().setReadProgress(docId, pct);
+        }
+      });
+    };
+
+    vp.addEventListener('scroll', onScroll, { passive: true });
+    return () => {
+      vp.removeEventListener('scroll', onScroll);
+      if (rafId) window.cancelAnimationFrame(rafId);
+    };
   }, []);
 
   const docFrames = activeDoc ? frameMarks.filter((f) => f.docId === activeDoc.id) : [];

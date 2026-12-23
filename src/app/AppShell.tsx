@@ -7,15 +7,14 @@ import {
   CheckSquare,
   Home,
   Menu,
+  Mic,
   Moon,
   PanelLeftClose,
   PanelLeftOpen,
-  Plus,
   Search,
   Settings,
   SlidersHorizontal,
   Sun,
-  Timer,
   Wallet,
   X,
 } from 'lucide-react';
@@ -26,13 +25,13 @@ import {
   type AppModuleId,
 } from '../shared/config/appConfig.ts';
 import { useAppStore } from '../shared/store/useAppStore.ts';
-import { usePomodoroStore } from '../shared/store/usePomodoroStore.ts';
+import { getCommandShortcutLabel } from '../shared/utils/platform.ts';
 import { useTasksStore } from '../features/tasks/useTasksStore.ts';
 import { useCalendarStore } from '../features/calendar/useCalendarStore.ts';
 import { useHabitsStore } from '../features/habits/useHabitsStore.ts';
 import { useAiLabStore } from '../features/ailab/useAiLabStore.ts';
 import { CommandPalette } from './CommandPalette.tsx';
-import { PomodoroBar, formatTimer } from './PomodoroBar.tsx';
+import { PomodoroBar } from './PomodoroBar.tsx';
 import { QuickCaptureModal } from './QuickCaptureModal.tsx';
 import { VoiceOrb } from './VoiceOrb.tsx';
 
@@ -57,7 +56,7 @@ function ModuleNavIcon({ id, size = 17 }: { id: AppModuleId; size?: number }) {
   }
 }
 
-const PILL_SPRING = { duration: 0.18, ease: [0.2, 0, 0, 1] as const };
+const PILL_SPRING = { duration: 0.2, ease: [0.23, 1, 0.32, 1] as const };
 
 export function AppShell({ children }: { children: ReactNode }) {
   const location = useLocation();
@@ -67,13 +66,10 @@ export function AppShell({ children }: { children: ReactNode }) {
   const toggleRailCollapsed = useAppStore((s) => s.toggleRailCollapsed);
   const setTheme = useAppStore((s) => s.setTheme);
   const setCommandPaletteOpen = useAppStore((s) => s.setCommandPaletteOpen);
-  const setQuickCaptureOpen = useAppStore((s) => s.setQuickCaptureOpen);
-  const pomoRunning = usePomodoroStore((s) => s.isRunning);
-  const pomoOpen = usePomodoroStore((s) => s.isOpen);
-  const pomoSeconds = usePomodoroStore((s) => s.secondsLeft);
-  const setPomoOpen = usePomodoroStore((s) => s.setOpen);
+  const openVoice = useAppStore((s) => s.openVoice);
 
   const [isMoreOpen, setIsMoreOpen] = useState(false);
+  const commandShortcut = getCommandShortcutLabel();
 
   useEffect(() => {
     void useTasksStore.getState().hydrate();
@@ -88,7 +84,7 @@ export function AppShell({ children }: { children: ReactNode }) {
     if (metaTheme) {
       metaTheme.setAttribute(
         'content',
-        theme === 'dark' ? '#1f191d' : '#c85a7c'
+        theme === 'dark' ? '#0E0C0F' : '#c85a7c'
       );
     }
   }, [theme]);
@@ -96,6 +92,11 @@ export function AppShell({ children }: { children: ReactNode }) {
   const cycleTheme = () => {
     setTheme(theme === 'dark' ? 'light' : 'dark');
   };
+
+  const themeToggleLabel =
+    theme === 'dark'
+      ? 'Đang ở chế độ tối · bấm để chuyển sang sáng'
+      : 'Đang ở chế độ sáng · bấm để chuyển sang tối';
 
   const visibleMain = APP_MODULES.filter((m) => m.group === 'main');
   const visibleModules = APP_MODULES.filter(
@@ -143,26 +144,26 @@ export function AppShell({ children }: { children: ReactNode }) {
         </div>
 
         {!isRailCollapsed ? (
-          <div className="hub-search-row">
+          <div className="hub-search-pill">
             <button
               type="button"
-              className="hub-cmd-trigger"
+              className="hub-search-trigger"
               onClick={() => setCommandPaletteOpen(true)}
             >
               <span className="hub-cmd-trigger-left">
                 <Search size={13} />
                 <span>Tìm...</span>
               </span>
-              <span className="hub-kbd">⌘K</span>
+              <span className="hub-kbd">{commandShortcut}</span>
             </button>
             <button
               type="button"
-              className="hub-quick-icon-btn"
-              onClick={() => setQuickCaptureOpen(true)}
-              title="Thêm việc (Alt+N)"
-              aria-label="Thêm việc"
+              className="hub-search-mic"
+              onClick={() => openVoice({ autoListen: true })}
+              title="Ghi âm nhanh"
+              aria-label="Ghi âm nhanh"
             >
-              <Plus size={16} />
+              <Mic size={15} />
             </button>
           </div>
         ) : (
@@ -170,21 +171,22 @@ export function AppShell({ children }: { children: ReactNode }) {
             <button
               type="button"
               className="hub-nav-link is-compact"
-              onClick={() => setQuickCaptureOpen(true)}
-              title="Thêm việc (Alt+N)"
-              aria-label="Thêm việc"
+              onClick={() => setCommandPaletteOpen(true)}
+              title={`Tìm (${commandShortcut})`}
+              aria-label="Tìm"
               style={{ border: 'none', background: 'transparent', cursor: 'pointer' }}
             >
-              <Plus size={17} />
+              <Search size={17} />
             </button>
             <button
               type="button"
               className="hub-nav-link is-compact"
-              onClick={() => setCommandPaletteOpen(true)}
-              title="Tìm (Ctrl+K)"
+              onClick={() => openVoice({ autoListen: true })}
+              title="Ghi âm nhanh"
+              aria-label="Ghi âm nhanh"
               style={{ border: 'none', background: 'transparent', cursor: 'pointer' }}
             >
-              <Search size={17} />
+              <Mic size={17} />
             </button>
           </>
         )}
@@ -248,33 +250,41 @@ export function AppShell({ children }: { children: ReactNode }) {
         </nav>
 
         <div className="hub-rail-footer">
-          <button
-            type="button"
-            className="hub-theme-btn"
-            onClick={() => setPomoOpen(!pomoOpen)}
-            title="Bộ đếm Pomodoro"
-            style={isRailCollapsed ? { justifyContent: 'center' } : undefined}
-          >
-            <Timer size={16} />
-            {!isRailCollapsed && (
-              <span style={{ fontVariantNumeric: 'tabular-nums' }}>
-                {pomoRunning ? formatTimer(pomoSeconds) : 'Pomodoro'}
-              </span>
-            )}
-          </button>
-
-          <button
-            type="button"
-            className="hub-theme-btn"
-            onClick={cycleTheme}
-            title="Chuyển nhanh giao diện Sáng / Tối"
-            style={isRailCollapsed ? { justifyContent: 'center' } : undefined}
-          >
-            {theme === 'dark' ? <Sun size={16} /> : <Moon size={16} />}
-            {!isRailCollapsed && (
-              <span>{theme === 'dark' ? 'Chế độ tối' : 'Chế độ sáng'}</span>
-            )}
-          </button>
+          {!isRailCollapsed ? (
+            <div className="theme-toggle" role="radiogroup" aria-label="Giao diện">
+              <button
+                type="button"
+                role="radio"
+                aria-checked={theme === 'light'}
+                className={theme === 'light' ? 'is-active' : ''}
+                onClick={() => setTheme('light')}
+              >
+                <Sun size={13} />
+                <span>Sáng</span>
+              </button>
+              <button
+                type="button"
+                role="radio"
+                aria-checked={theme === 'dark'}
+                className={theme === 'dark' ? 'is-active' : ''}
+                onClick={() => setTheme('dark')}
+              >
+                <Moon size={13} />
+                <span>Tối</span>
+              </button>
+            </div>
+          ) : (
+            <button
+              type="button"
+              className="hub-theme-btn"
+              onClick={cycleTheme}
+              title={themeToggleLabel}
+              aria-label={themeToggleLabel}
+              style={{ justifyContent: 'center' }}
+            >
+              {theme === 'dark' ? <Moon size={16} /> : <Sun size={16} />}
+            </button>
+          )}
 
           {visibleSystem.map((m) => {
             const active = isPathActive(m.path);
@@ -316,24 +326,18 @@ export function AppShell({ children }: { children: ReactNode }) {
           <button
             type="button"
             className="icon-btn"
-            onClick={() => setQuickCaptureOpen(true)}
-            aria-label="Thêm nhanh"
+            onClick={() => openVoice({ autoListen: true })}
+            aria-label="Ghi âm nhanh"
+            title="Ghi âm nhanh"
           >
-            <Plus size={19} />
-          </button>
-          <button
-            type="button"
-            className="icon-btn"
-            onClick={() => setPomoOpen(!pomoOpen)}
-            aria-label="Pomodoro"
-          >
-            <Timer size={18} />
+            <Mic size={18} />
           </button>
           <button
             type="button"
             className="icon-btn"
             onClick={() => setCommandPaletteOpen(true)}
             aria-label="Tìm nhanh"
+            title={`Tìm nhanh (${commandShortcut})`}
           >
             <Search size={18} />
           </button>
@@ -341,9 +345,10 @@ export function AppShell({ children }: { children: ReactNode }) {
             type="button"
             className="icon-btn"
             onClick={cycleTheme}
-            aria-label="Đổi giao diện"
+            aria-label={themeToggleLabel}
+            title={themeToggleLabel}
           >
-            {theme === 'dark' ? <Sun size={18} /> : <Moon size={18} />}
+            {theme === 'dark' ? <Moon size={18} /> : <Sun size={18} />}
           </button>
         </div>
       </header>

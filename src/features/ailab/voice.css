@@ -1,58 +1,14 @@
-/* Floating Voice Orb & AI Lab Studio (Soft Organic Editorial Design) */
-
-.voice-orb-btn {
-  position: fixed;
-  right: 20px;
-  bottom: 20px;
-  width: 54px;
-  height: 54px;
-  border-radius: 50%;
-  border: none;
-  background: var(--rose-accent);
-  color: #ffffff;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  cursor: pointer;
-  z-index: 170;
-  box-shadow: 0 2px 10px rgba(49, 27, 36, 0.2);
-}
-
-.voice-orb-btn::after {
-  content: '';
-  position: absolute;
-  inset: -6px;
-  border-radius: 50%;
-  border: 2px solid color-mix(in srgb, var(--rose-accent) 36%, transparent);
-  opacity: 0;
-  pointer-events: none;
-}
-
-.voice-orb-btn.is-listening::after {
-  opacity: 1;
-  animation: orbPulse 1.5s var(--ease-out) infinite;
-}
-
-@keyframes orbPulse {
-  0% {
-    transform: scale(0.92);
-    opacity: 0.85;
-  }
-  100% {
-    transform: scale(1.38);
-    opacity: 0;
-  }
-}
+/* Voice Assistant Panel & AI Lab Studio */
 
 .voice-panel {
   position: fixed;
-  right: 22px;
-  bottom: 88px;
+  right: 20px;
+  bottom: 20px;
   width: min(368px, calc(100vw - 24px));
-  max-height: min(560px, calc(100dvh - 120px));
-  background: color-mix(in srgb, var(--bg-surface) 92%, transparent);
-  backdrop-filter: blur(22px) saturate(1.6);
-  -webkit-backdrop-filter: blur(22px) saturate(1.6);
+  max-height: min(560px, calc(100dvh - 80px));
+  background: color-mix(in srgb, var(--bg-surface) 94%, transparent);
+  backdrop-filter: blur(22px) saturate(1.4);
+  -webkit-backdrop-filter: blur(22px) saturate(1.4);
   border: 1px solid var(--border-medium);
   border-radius: var(--radius-xl);
   box-shadow: var(--shadow-float);
@@ -398,35 +354,17 @@
   margin-bottom: 12px;
 }
 
-/* Shift PomodoroBar slightly left when VoiceOrb sits at bottom-right */
-.pomo-floating {
-  right: 92px;
-}
-
 @media (max-width: 960px) {
   .ailab-grid {
     grid-template-columns: 1fr;
-  }
-
-  .voice-orb-btn {
-    right: 14px;
-    bottom: calc(68px + env(safe-area-inset-bottom));
-    width: 50px;
-    height: 50px;
   }
 
   .voice-panel {
     right: 10px;
     left: 10px;
     width: auto;
-    bottom: calc(126px + env(safe-area-inset-bottom));
-    max-height: calc(100dvh - 190px);
+    bottom: calc(68px + env(safe-area-inset-bottom));
+    max-height: calc(100dvh - 140px);
     transform-origin: bottom center;
-  }
-
-  .pomo-floating {
-    right: 10px;
-    left: 10px;
-    bottom: calc(126px + env(safe-area-inset-bottom));
   }
 }

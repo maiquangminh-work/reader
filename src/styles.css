@@ -1411,7 +1411,7 @@ label:has(input:focus-visible) {
 .gutter-frame-btn.is-active {
   background: var(--rose-accent);
   border-color: var(--rose-accent);
-  color: #ffffff;
+  color: var(--rose-ink-on-accent);
 }
 
 .clean-paragraph {
@@ -2039,7 +2039,7 @@ label:has(input:focus-visible) {
 
 .ai-msg.is-user {
   background: var(--rose-accent);
-  color: #ffffff;
+  color: var(--rose-ink-on-accent);
   align-self: flex-end;
   max-width: 88%;
   border-bottom-right-radius: 3px;

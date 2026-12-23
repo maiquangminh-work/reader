@@ -16,6 +16,9 @@ interface AppPreferencesState {
   privacyMask: boolean;
   isCommandPaletteOpen: boolean;
   isQuickCaptureOpen: boolean;
+  isVoiceOpen: boolean;
+  voiceAutoListen: boolean;
+  voicePrompt: string | null;
 
   setTheme: (theme: AppTheme) => void;
   toggleRailCollapsed: () => void;
@@ -24,6 +27,9 @@ interface AppPreferencesState {
   togglePrivacyMask: () => void;
   setCommandPaletteOpen: (open: boolean) => void;
   setQuickCaptureOpen: (open: boolean) => void;
+  openVoice: (opts?: { autoListen?: boolean; prompt?: string }) => void;
+  closeVoice: () => void;
+  consumeVoiceIntent: () => { autoListen: boolean; prompt: string | null };
   replacePreferences: (partial: {
     theme?: AppTheme;
     defaultVisibility?: VisibilityMode;
@@ -45,14 +51,17 @@ const DEFAULT_ENABLED_MODULES: Record<AppModuleId, boolean> = {
 
 export const useAppStore = create<AppPreferencesState>()(
   persist(
-    (set) => ({
-      theme: 'light',
+    (set, get) => ({
+      theme: 'dark',
       isRailCollapsed: false,
       enabledModules: { ...DEFAULT_ENABLED_MODULES },
       defaultVisibility: APP_CONFIG.defaultVisibility,
       privacyMask: false,
       isCommandPaletteOpen: false,
       isQuickCaptureOpen: false,
+      isVoiceOpen: false,
+      voiceAutoListen: false,
+      voicePrompt: null,
 
       setTheme: (theme) => set({ theme }),
       toggleRailCollapsed: () =>
@@ -69,6 +78,25 @@ export const useAppStore = create<AppPreferencesState>()(
       setCommandPaletteOpen: (isCommandPaletteOpen) =>
         set({ isCommandPaletteOpen }),
       setQuickCaptureOpen: (isQuickCaptureOpen) => set({ isQuickCaptureOpen }),
+      openVoice: (opts) =>
+        set({
+          isVoiceOpen: true,
+          voiceAutoListen: Boolean(opts?.autoListen),
+          voicePrompt: opts?.prompt?.trim() || null,
+        }),
+      closeVoice: () =>
+        set({
+          isVoiceOpen: false,
+          voiceAutoListen: false,
+          voicePrompt: null,
+        }),
+      consumeVoiceIntent: () => {
+        const { voiceAutoListen, voicePrompt } = get();
+        if (voiceAutoListen || voicePrompt) {
+          set({ voiceAutoListen: false, voicePrompt: null });
+        }
+        return { autoListen: voiceAutoListen, prompt: voicePrompt };
+      },
       replacePreferences: (partial) =>
         set((s) => ({
           theme: partial.theme ?? s.theme,
