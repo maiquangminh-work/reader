@@ -23,9 +23,8 @@ const THEME_OPTIONS: Array<{
   label: string;
   swatch: string;
 }> = [
-  { id: 'rose', label: 'Pastel Rose', swatch: '#c85a7c' },
-  { id: 'cream', label: 'Warm Cream', swatch: '#a6623e' },
-  { id: 'dark', label: 'Dark Mode', swatch: '#1f191d' },
+  { id: 'light', label: 'Sáng', swatch: '#0866ff' },
+  { id: 'dark', label: 'Tối', swatch: '#18191a' },
 ];
 
 export function SettingsPage() {

@@ -13,15 +13,14 @@ import { ModulePlaceholderPage } from './features/placeholders/ModulePlaceholder
 
 function AnimatedRoutes() {
   const location = useLocation();
-  const isReader = location.pathname === '/reader';
 
   return (
     <motion.div
       key={location.pathname}
       className="hub-route-stage"
-      initial={isReader ? { opacity: 0 } : { opacity: 0, y: 6 }}
-      animate={isReader ? { opacity: 1 } : { opacity: 1, y: 0 }}
-      transition={{ duration: 0.22, ease: [0.23, 1, 0.32, 1] }}
+      initial={{ opacity: 0 }}
+      animate={{ opacity: 1 }}
+      transition={{ duration: 0.14, ease: [0.2, 0, 0, 1] }}
     >
       <Routes location={location}>
         <Route path="/" element={<HomePage />} />

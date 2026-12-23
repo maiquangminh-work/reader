@@ -264,7 +264,7 @@ export function AiLabPage() {
                 <motion.span
                   layoutId="ailab-tab-pill"
                   className="sliding-pill"
-                  transition={{ type: 'spring', stiffness: 450, damping: 34 }}
+                  transition={{ duration: 0.18, ease: [0.2, 0, 0, 1] }}
                 />
               )}
               <span>{label}</span>

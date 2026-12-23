@@ -283,7 +283,7 @@ export function CalendarPage() {
                     <motion.span
                       layoutId="cal-vis-pill"
                       className="sliding-pill"
-                      transition={{ type: 'spring', stiffness: 450, damping: 34 }}
+                      transition={{ duration: 0.18, ease: [0.2, 0, 0, 1] }}
                     />
                   )}
                   <span>{label}</span>
@@ -309,7 +309,7 @@ export function CalendarPage() {
                     <motion.span
                       layoutId="cal-view-pill"
                       className="sliding-pill"
-                      transition={{ type: 'spring', stiffness: 450, damping: 34 }}
+                      transition={{ duration: 0.18, ease: [0.2, 0, 0, 1] }}
                     />
                   )}
                   <span>{label}</span>
@@ -508,7 +508,7 @@ export function CalendarPage() {
               initial={{ opacity: 0, scale: 0.96, y: 10 }}
               animate={{ opacity: 1, scale: 1, y: 0 }}
               exit={{ opacity: 0, scale: 0.97, y: 6 }}
-              transition={{ type: 'spring', stiffness: 440, damping: 32 }}
+              transition={{ duration: 0.18, ease: [0.2, 0, 0, 1] }}
               onClick={(e) => e.stopPropagation()}
             >
               <div className="qc-header">

@@ -188,9 +188,8 @@ export function CommandPalette() {
     }
 
     const themeMatches = [
-      { id: 'theme-rose', label: 'Đổi giao diện: Pastel Rose', value: 'rose' as const },
-      { id: 'theme-cream', label: 'Đổi giao diện: Warm Cream', value: 'cream' as const },
-      { id: 'theme-dark', label: 'Đổi giao diện: Dark Mode', value: 'dark' as const },
+      { id: 'theme-light', label: 'Đổi giao diện: Sáng', value: 'light' as const },
+      { id: 'theme-dark', label: 'Đổi giao diện: Tối', value: 'dark' as const },
     ];
     for (const t of themeMatches) {
       if (!q || t.label.toLowerCase().includes(q)) {

@@ -57,7 +57,7 @@ function ModuleNavIcon({ id, size = 17 }: { id: AppModuleId; size?: number }) {
   }
 }
 
-const PILL_SPRING = { type: 'spring' as const, stiffness: 440, damping: 34 };
+const PILL_SPRING = { duration: 0.18, ease: [0.2, 0, 0, 1] as const };
 
 export function AppShell({ children }: { children: ReactNode }) {
   const location = useLocation();
@@ -87,13 +87,13 @@ export function AppShell({ children }: { children: ReactNode }) {
     if (metaTheme) {
       metaTheme.setAttribute(
         'content',
-        theme === 'dark' ? '#1a161a' : theme === 'cream' ? '#9f5c3a' : '#c85a7c'
+        theme === 'dark' ? '#242526' : '#0866ff'
       );
     }
   }, [theme]);
 
   const cycleTheme = () => {
-    setTheme(theme === 'rose' ? 'dark' : theme === 'dark' ? 'cream' : 'rose');
+    setTheme(theme === 'dark' ? 'light' : 'dark');
   };
 
   const visibleMain = APP_MODULES.filter((m) => m.group === 'main');
@@ -266,13 +266,7 @@ export function AppShell({ children }: { children: ReactNode }) {
           >
             {theme === 'dark' ? <Sun size={16} /> : <Moon size={16} />}
             {!isRailCollapsed && (
-              <span>
-                {theme === 'rose'
-                  ? 'Pastel Rose'
-                  : theme === 'cream'
-                    ? 'Warm Cream'
-                    : 'Dark Mode'}
-              </span>
+              <span>{theme === 'dark' ? 'Chế độ tối' : 'Chế độ sáng'}</span>
             )}
           </button>
 
@@ -400,7 +394,7 @@ export function AppShell({ children }: { children: ReactNode }) {
               initial={{ y: '100%' }}
               animate={{ y: 0 }}
               exit={{ y: '100%' }}
-              transition={{ type: 'spring', stiffness: 380, damping: 34 }}
+              transition={{ duration: 0.2, ease: [0.2, 0, 0, 1] }}
               onClick={(e) => e.stopPropagation()}
             >
               <div className="hub-more-header">

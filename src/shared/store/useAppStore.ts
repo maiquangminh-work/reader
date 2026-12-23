@@ -6,7 +6,7 @@ import {
   type VisibilityMode,
 } from '../config/appConfig.ts';
 
-export type AppTheme = 'rose' | 'cream' | 'dark';
+export type AppTheme = 'light' | 'dark';
 
 interface AppPreferencesState {
   theme: AppTheme;
@@ -46,7 +46,7 @@ const DEFAULT_ENABLED_MODULES: Record<AppModuleId, boolean> = {
 export const useAppStore = create<AppPreferencesState>()(
   persist(
     (set) => ({
-      theme: 'rose',
+      theme: 'light',
       isRailCollapsed: false,
       enabledModules: { ...DEFAULT_ENABLED_MODULES },
       defaultVisibility: APP_CONFIG.defaultVisibility,
@@ -95,6 +95,10 @@ export const useAppStore = create<AppPreferencesState>()(
       }),
       onRehydrateStorage: () => (state) => {
         if (!state) return;
+        const rawTheme = state.theme as string;
+        if (rawTheme !== 'light' && rawTheme !== 'dark') {
+          state.setTheme('light');
+        }
         if (typeof state.enabledModules.ailab !== 'boolean') {
           state.setModuleEnabled('ailab', true);
         }

@@ -288,7 +288,7 @@ export function VoiceOrb() {
             initial={{ opacity: 0, scale: 0.92, y: 14 }}
             animate={{ opacity: 1, scale: 1, y: 0 }}
             exit={{ opacity: 0, scale: 0.94, y: 10 }}
-            transition={{ type: 'spring', stiffness: 420, damping: 32 }}
+            transition={{ duration: 0.18, ease: [0.2, 0, 0, 1] }}
           >
             <div className="voice-panel-header">
               <select
@@ -484,9 +484,8 @@ export function VoiceOrb() {
       <motion.button
         type="button"
         className={`voice-orb-btn ${isRecording ? 'is-listening' : ''}`}
-        whileTap={{ scale: 0.9 }}
-        whileHover={{ scale: 1.05 }}
-        transition={{ type: 'spring', stiffness: 460, damping: 24 }}
+        whileTap={{ scale: 0.94 }}
+        transition={{ duration: 0.12, ease: [0.2, 0, 0, 1] }}
         onClick={() => setIsOpen((v) => !v)}
         aria-label={isOpen ? 'Đóng trợ lý giọng nói' : 'Mở trợ lý giọng nói'}
         title="Trợ lý giọng nói"
