@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
 import {
   addDays,
   addMonths,
@@ -265,51 +266,55 @@ export function CalendarPage() {
 
           <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
             <div className="tasks-vis-filter" role="group" aria-label="Lọc lịch">
-              <button
-                type="button"
-                className={visFilter === 'all' ? 'is-active' : ''}
-                onClick={() => setVisFilter('all')}
-              >
-                Tất cả
-              </button>
-              <button
-                type="button"
-                className={visFilter === 'shared' ? 'is-active' : ''}
-                onClick={() => setVisFilter('shared')}
-              >
-                Chung
-              </button>
-              <button
-                type="button"
-                className={visFilter === 'private' ? 'is-active' : ''}
-                onClick={() => setVisFilter('private')}
-              >
-                Riêng
-              </button>
+              {(
+                [
+                  ['all', 'Tất cả'],
+                  ['shared', 'Chung'],
+                  ['private', 'Riêng'],
+                ] as Array<[VisFilter, string]>
+              ).map(([id, label]) => (
+                <button
+                  key={id}
+                  type="button"
+                  className={visFilter === id ? 'is-active' : ''}
+                  onClick={() => setVisFilter(id)}
+                >
+                  {visFilter === id && (
+                    <motion.span
+                      layoutId="cal-vis-pill"
+                      className="sliding-pill"
+                      transition={{ type: 'spring', stiffness: 450, damping: 34 }}
+                    />
+                  )}
+                  <span>{label}</span>
+                </button>
+              ))}
             </div>
 
             <div className="cal-view-switch" role="group" aria-label="Chế độ xem lịch">
-              <button
-                type="button"
-                className={view === 'month' ? 'is-active' : ''}
-                onClick={() => setView('month')}
-              >
-                Tháng
-              </button>
-              <button
-                type="button"
-                className={view === 'week' ? 'is-active' : ''}
-                onClick={() => setView('week')}
-              >
-                Tuần
-              </button>
-              <button
-                type="button"
-                className={view === 'day' ? 'is-active' : ''}
-                onClick={() => setView('day')}
-              >
-                Ngày
-              </button>
+              {(
+                [
+                  ['month', 'Tháng'],
+                  ['week', 'Tuần'],
+                  ['day', 'Ngày'],
+                ] as Array<[CalView, string]>
+              ).map(([id, label]) => (
+                <button
+                  key={id}
+                  type="button"
+                  className={view === id ? 'is-active' : ''}
+                  onClick={() => setView(id)}
+                >
+                  {view === id && (
+                    <motion.span
+                      layoutId="cal-view-pill"
+                      className="sliding-pill"
+                      transition={{ type: 'spring', stiffness: 450, damping: 34 }}
+                    />
+                  )}
+                  <span>{label}</span>
+                </button>
+              ))}
             </div>
           </div>
         </div>
@@ -486,14 +491,26 @@ export function CalendarPage() {
           </aside>
         </div>
 
+        <AnimatePresence>
         {modal && (
-          <div
+          <motion.div
             className="cmd-backdrop"
             role="dialog"
             aria-modal="true"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.16 }}
             onClick={() => setModal(null)}
           >
-            <div className="qc-modal" onClick={(e) => e.stopPropagation()}>
+            <motion.div
+              className="qc-modal"
+              initial={{ opacity: 0, scale: 0.96, y: 10 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.97, y: 6 }}
+              transition={{ type: 'spring', stiffness: 440, damping: 32 }}
+              onClick={(e) => e.stopPropagation()}
+            >
               <div className="qc-header">
                 <strong>
                   <CalendarIcon size={15} />
@@ -627,9 +644,10 @@ export function CalendarPage() {
                   </div>
                 </div>
               </form>
-            </div>
-          </div>
+            </motion.div>
+          </motion.div>
         )}
+        </AnimatePresence>
       </div>
     </div>
   );

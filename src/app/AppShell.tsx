@@ -1,4 +1,5 @@
 import { useEffect, useState, type ReactNode } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
 import {
   Activity,
   BookOpen,
@@ -17,7 +18,7 @@ import {
   Wallet,
   X,
 } from 'lucide-react';
-import { Link, NavLink } from 'react-router-dom';
+import { Link, NavLink, useLocation } from 'react-router-dom';
 import {
   APP_CONFIG,
   APP_MODULES,
@@ -51,7 +52,10 @@ function ModuleNavIcon({ id, size = 17 }: { id: AppModuleId; size?: number }) {
   }
 }
 
+const PILL_SPRING = { type: 'spring' as const, stiffness: 440, damping: 34 };
+
 export function AppShell({ children }: { children: ReactNode }) {
+  const location = useLocation();
   const theme = useAppStore((s) => s.theme);
   const isRailCollapsed = useAppStore((s) => s.isRailCollapsed);
   const enabledModules = useAppStore((s) => s.enabledModules);
@@ -77,7 +81,7 @@ export function AppShell({ children }: { children: ReactNode }) {
     if (metaTheme) {
       metaTheme.setAttribute(
         'content',
-        theme === 'dark' ? '#1f191d' : theme === 'cream' ? '#a6623e' : '#c85a7c'
+        theme === 'dark' ? '#1a161a' : theme === 'cream' ? '#9f5c3a' : '#c85a7c'
       );
     }
   }, [theme]);
@@ -98,6 +102,9 @@ export function AppShell({ children }: { children: ReactNode }) {
   const mobileMore = APP_MODULES.filter(
     (m) => !m.mobilePrimary && (m.alwaysEnabled || enabledModules[m.id])
   );
+
+  const isPathActive = (path: string) =>
+    path === '/' ? location.pathname === '/' : location.pathname.startsWith(path);
 
   return (
     <div className={`hub-shell ${isRailCollapsed ? 'is-rail-collapsed' : ''}`}>
@@ -138,7 +145,7 @@ export function AppShell({ children }: { children: ReactNode }) {
                 onClick={() => setQuickCaptureOpen(true)}
                 title="Thêm việc nhanh (Alt+N)"
               >
-                <Plus size={14} /> Thêm nhanh
+                <Plus size={15} /> Thêm nhanh
               </button>
               <button
                 type="button"
@@ -147,7 +154,7 @@ export function AppShell({ children }: { children: ReactNode }) {
                 title="Bộ đếm Pomodoro"
                 aria-label="Mở Pomodoro"
               >
-                <Timer size={15} />
+                <Timer size={16} />
               </button>
             </div>
             <button
@@ -186,46 +193,61 @@ export function AppShell({ children }: { children: ReactNode }) {
         )}
 
         <nav className="hub-nav-group">
-          {visibleMain.map((m) => (
-            <NavLink
-              key={m.id}
-              to={m.path}
-              end
-              title={m.label}
-              className={({ isActive }) =>
-                `hub-nav-link ${isActive ? 'is-active' : ''} ${
+          {visibleMain.map((m) => {
+            const active = isPathActive(m.path);
+            return (
+              <NavLink
+                key={m.id}
+                to={m.path}
+                end
+                title={m.label}
+                className={`hub-nav-link ${active ? 'is-active' : ''} ${
                   isRailCollapsed ? 'is-compact' : ''
-                }`
-              }
-            >
-              <ModuleNavIcon id={m.id} />
-              {!isRailCollapsed && <span>{m.label}</span>}
-            </NavLink>
-          ))}
+                }`}
+              >
+                {active && (
+                  <motion.span
+                    layoutId="rail-active-pill"
+                    className="rail-active-pill"
+                    transition={PILL_SPRING}
+                  />
+                )}
+                <ModuleNavIcon id={m.id} />
+                {!isRailCollapsed && <span>{m.label}</span>}
+              </NavLink>
+            );
+          })}
         </nav>
 
+        <div className="hub-nav-divider" aria-hidden="true" />
+
         <nav className="hub-nav-group">
-          {!isRailCollapsed && (
-            <span className="hub-nav-group-label">Chức năng</span>
-          )}
-          {visibleModules.map((m) => (
-            <NavLink
-              key={m.id}
-              to={m.path}
-              title={m.label}
-              className={({ isActive }) =>
-                `hub-nav-link ${isActive ? 'is-active' : ''} ${
+          {visibleModules.map((m) => {
+            const active = isPathActive(m.path);
+            return (
+              <NavLink
+                key={m.id}
+                to={m.path}
+                title={m.label}
+                className={`hub-nav-link ${active ? 'is-active' : ''} ${
                   isRailCollapsed ? 'is-compact' : ''
-                }`
-              }
-            >
-              <ModuleNavIcon id={m.id} />
-              {!isRailCollapsed && <span>{m.label}</span>}
-              {!isRailCollapsed && m.phase !== 'ready' && (
-                <span className="hub-nav-badge">Sắp có</span>
-              )}
-            </NavLink>
-          ))}
+                }`}
+              >
+                {active && (
+                  <motion.span
+                    layoutId="rail-active-pill"
+                    className="rail-active-pill"
+                    transition={PILL_SPRING}
+                  />
+                )}
+                <ModuleNavIcon id={m.id} />
+                {!isRailCollapsed && <span>{m.label}</span>}
+                {!isRailCollapsed && m.phase !== 'ready' && (
+                  <span className="hub-nav-badge">Sắp có</span>
+                )}
+              </NavLink>
+            );
+          })}
         </nav>
 
         <div className="hub-rail-footer">
@@ -239,35 +261,42 @@ export function AppShell({ children }: { children: ReactNode }) {
             {theme === 'dark' ? <Sun size={16} /> : <Moon size={16} />}
             {!isRailCollapsed && (
               <span>
-                Giao diện:{' '}
                 {theme === 'rose'
-                  ? 'Rose'
+                  ? 'Pastel Rose'
                   : theme === 'cream'
-                    ? 'Cream'
-                    : 'Dark'}
+                    ? 'Warm Cream'
+                    : 'Dark Mode'}
               </span>
             )}
           </button>
 
-          {visibleSystem.map((m) => (
-            <NavLink
-              key={m.id}
-              to={m.path}
-              title={m.label}
-              className={({ isActive }) =>
-                `hub-nav-link ${isActive ? 'is-active' : ''} ${
+          {visibleSystem.map((m) => {
+            const active = isPathActive(m.path);
+            return (
+              <NavLink
+                key={m.id}
+                to={m.path}
+                title={m.label}
+                className={`hub-nav-link ${active ? 'is-active' : ''} ${
                   isRailCollapsed ? 'is-compact' : ''
-                }`
-              }
-            >
-              <ModuleNavIcon id={m.id} />
-              {!isRailCollapsed && <span>{m.label}</span>}
-            </NavLink>
-          ))}
+                }`}
+              >
+                {active && (
+                  <motion.span
+                    layoutId="rail-active-pill"
+                    className="rail-active-pill"
+                    transition={PILL_SPRING}
+                  />
+                )}
+                <ModuleNavIcon id={m.id} />
+                {!isRailCollapsed && <span>{m.label}</span>}
+              </NavLink>
+            );
+          })}
         </div>
       </aside>
 
-      {/* Mobile Top Header */}
+      {/* Mobile Frosted Header */}
       <header className="hub-mobile-header">
         <Link to="/" className="hub-brand">
           <span className="hub-brand-mark" aria-hidden="true">
@@ -316,21 +345,29 @@ export function AppShell({ children }: { children: ReactNode }) {
       {/* Main Content */}
       <main className="hub-main">{children}</main>
 
-      {/* Mobile Bottom Nav */}
+      {/* Mobile Frosted Floating Bottom Nav */}
       <nav className="hub-bottom-nav" aria-label="Điều hướng di động">
-        {mobilePrimary.map((m) => (
-          <NavLink
-            key={m.id}
-            to={m.path}
-            end={m.path === '/'}
-            className={({ isActive }) =>
-              `hub-bottom-btn ${isActive ? 'is-active' : ''}`
-            }
-          >
-            <ModuleNavIcon id={m.id} size={19} />
-            <span>{m.shortLabel}</span>
-          </NavLink>
-        ))}
+        {mobilePrimary.map((m) => {
+          const active = isPathActive(m.path);
+          return (
+            <NavLink
+              key={m.id}
+              to={m.path}
+              end={m.path === '/'}
+              className={`hub-bottom-btn ${active ? 'is-active' : ''}`}
+            >
+              {active && (
+                <motion.span
+                  layoutId="bottom-active-pill"
+                  className="bottom-active-pill"
+                  transition={PILL_SPRING}
+                />
+              )}
+              <ModuleNavIcon id={m.id} size={19} />
+              <span>{m.shortLabel}</span>
+            </NavLink>
+          );
+        })}
         <button
           type="button"
           className={`hub-bottom-btn ${isMoreOpen ? 'is-active' : ''}`}
@@ -341,42 +378,54 @@ export function AppShell({ children }: { children: ReactNode }) {
         </button>
       </nav>
 
-      {/* Mobile "Thêm" Sheet */}
-      {isMoreOpen && (
-        <div
-          className="hub-more-backdrop"
-          onClick={() => setIsMoreOpen(false)}
-        >
-          <div
-            className="hub-more-sheet"
-            onClick={(e) => e.stopPropagation()}
+      {/* Mobile Animated Bottom Sheet */}
+      <AnimatePresence>
+        {isMoreOpen && (
+          <motion.div
+            className="hub-more-backdrop"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.18 }}
+            onClick={() => setIsMoreOpen(false)}
           >
-            <div className="hub-more-header">
-              <strong>Tất cả chức năng</strong>
-              <button
-                type="button"
-                className="icon-btn"
-                onClick={() => setIsMoreOpen(false)}
-              >
-                <X size={18} />
-              </button>
-            </div>
-            {mobileMore.map((m) => (
-              <NavLink
-                key={m.id}
-                to={m.path}
-                onClick={() => setIsMoreOpen(false)}
-                className={({ isActive }) =>
-                  `hub-nav-link ${isActive ? 'is-active' : ''}`
-                }
-              >
-                <ModuleNavIcon id={m.id} />
-                <span>{m.label}</span>
-              </NavLink>
-            ))}
-          </div>
-        </div>
-      )}
+            <motion.div
+              className="hub-more-sheet"
+              initial={{ y: '100%' }}
+              animate={{ y: 0 }}
+              exit={{ y: '100%' }}
+              transition={{ type: 'spring', stiffness: 380, damping: 34 }}
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="hub-more-header">
+                <strong style={{ fontFamily: 'var(--font-serif)', fontSize: 18, fontWeight: 500 }}>
+                  Tất cả chức năng
+                </strong>
+                <button
+                  type="button"
+                  className="icon-btn"
+                  onClick={() => setIsMoreOpen(false)}
+                >
+                  <X size={18} />
+                </button>
+              </div>
+              {mobileMore.map((m) => (
+                <NavLink
+                  key={m.id}
+                  to={m.path}
+                  onClick={() => setIsMoreOpen(false)}
+                  className={({ isActive }) =>
+                    `hub-nav-link ${isActive ? 'is-active' : ''}`
+                  }
+                >
+                  <ModuleNavIcon id={m.id} />
+                  <span>{m.label}</span>
+                </NavLink>
+              ))}
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       <CommandPalette />
       <QuickCaptureModal />

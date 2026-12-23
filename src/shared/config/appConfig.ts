@@ -23,7 +23,7 @@ export interface AppModuleMeta {
 
 export const APP_CONFIG = {
   appName: 'Home',
-  appSubtitle: 'Không gian cá nhân · 2 người',
+  appSubtitle: 'Không gian chung',
   currency: 'VND',
   currencySymbol: '₫',
   timezone: 'Asia/Ho_Chi_Minh',

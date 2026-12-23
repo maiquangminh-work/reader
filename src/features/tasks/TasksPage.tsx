@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
 import {
   BookOpen,
   Calendar,
@@ -156,6 +157,13 @@ export function TasksPage() {
               className={`tasks-tab-btn ${tab === id ? 'is-active' : ''}`}
               onClick={() => setTab(id)}
             >
+              {tab === id && (
+                <motion.span
+                  layoutId="tasks-tab-pill"
+                  className="sliding-pill"
+                  transition={{ type: 'spring', stiffness: 450, damping: 34 }}
+                />
+              )}
               <span>{label}</span>
               <span className="tasks-tab-count">{count}</span>
             </button>
@@ -164,27 +172,29 @@ export function TasksPage() {
 
         <div className="tasks-toolbar">
           <div className="tasks-vis-filter" role="group" aria-label="Lọc quyền xem">
-            <button
-              type="button"
-              className={visFilter === 'all' ? 'is-active' : ''}
-              onClick={() => setVisFilter('all')}
-            >
-              Tất cả
-            </button>
-            <button
-              type="button"
-              className={visFilter === 'shared' ? 'is-active' : ''}
-              onClick={() => setVisFilter('shared')}
-            >
-              Dùng chung
-            </button>
-            <button
-              type="button"
-              className={visFilter === 'private' ? 'is-active' : ''}
-              onClick={() => setVisFilter('private')}
-            >
-              Riêng tư
-            </button>
+            {(
+              [
+                ['all', 'Tất cả'],
+                ['shared', 'Dùng chung'],
+                ['private', 'Riêng tư'],
+              ] as Array<[VisFilter, string]>
+            ).map(([id, label]) => (
+              <button
+                key={id}
+                type="button"
+                className={visFilter === id ? 'is-active' : ''}
+                onClick={() => setVisFilter(id)}
+              >
+                {visFilter === id && (
+                  <motion.span
+                    layoutId="tasks-vis-pill"
+                    className="sliding-pill"
+                    transition={{ type: 'spring', stiffness: 450, damping: 34 }}
+                  />
+                )}
+                <span>{label}</span>
+              </button>
+            ))}
           </div>
 
           <div className="tasks-search">
@@ -359,8 +369,15 @@ export function TasksPage() {
                     </div>
                   </div>
 
+                  <AnimatePresence initial={false}>
                   {isExpanded && (
-                    <div className="task-details">
+                    <motion.div
+                      className="task-details"
+                      initial={{ opacity: 0, height: 0 }}
+                      animate={{ opacity: 1, height: 'auto' }}
+                      exit={{ opacity: 0, height: 0 }}
+                      transition={{ duration: 0.22, ease: [0.23, 1, 0.32, 1] }}
+                    >
                       <div className="task-details-grid">
                         <label>
                           <span>Hạn hoàn thành</span>
@@ -485,8 +502,9 @@ export function TasksPage() {
                           <Trash2 size={14} /> Xóa việc này
                         </button>
                       </div>
-                    </div>
+                    </motion.div>
                   )}
+                  </AnimatePresence>
                 </article>
               );
             })

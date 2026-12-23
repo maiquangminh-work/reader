@@ -1,4 +1,5 @@
 import { useEffect } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
 import { Pause, Play, RotateCcw, Timer, X } from 'lucide-react';
 import {
   usePomodoroStore,
@@ -73,82 +74,91 @@ export function PomodoroBar() {
     }
   }, [isRunning, secondsLeft]);
 
-  if (!isOpen && !isRunning) return null;
-
   return (
-    <aside className="pomo-floating" aria-label="Bộ đếm Pomodoro">
-      <div className="pomo-top">
-        <div className="pomo-title-row">
-          <Timer size={14} className="pomo-accent-icon" />
-          <span className="pomo-mode-label">
-            {mode === 'focus'
-              ? 'Tập trung'
-              : mode === 'short'
-                ? 'Nghỉ ngắn'
-                : 'Nghỉ dài'}
-          </span>
-        </div>
-        <div className="pomo-mode-pills">
-          {MODES.map((m) => (
-            <button
-              key={m.id}
-              type="button"
-              className={mode === m.id ? 'is-active' : ''}
-              onClick={() => switchMode(m.id)}
-            >
-              {m.label}
-            </button>
-          ))}
-        </div>
-        <button
-          type="button"
-          className="icon-btn-sm"
-          onClick={() => setOpen(false)}
-          title="Ẩn thanh Pomodoro (vẫn chạy nền nếu đang đếm)"
+    <AnimatePresence>
+      {(isOpen || isRunning) && (
+        <motion.aside
+          className="pomo-floating"
+          aria-label="Bộ đếm Pomodoro"
+          initial={{ opacity: 0, y: 16, scale: 0.96 }}
+          animate={{ opacity: 1, y: 0, scale: 1 }}
+          exit={{ opacity: 0, y: 12, scale: 0.96 }}
+          transition={{ type: 'spring', stiffness: 420, damping: 32 }}
         >
-          <X size={14} />
-        </button>
-      </div>
+          <div className="pomo-top">
+            <div className="pomo-title-row">
+              <Timer size={14} className="pomo-accent-icon" />
+              <span className="pomo-mode-label">
+                {mode === 'focus'
+                  ? 'Tập trung'
+                  : mode === 'short'
+                    ? 'Nghỉ ngắn'
+                    : 'Nghỉ dài'}
+              </span>
+            </div>
+            <div className="pomo-mode-pills">
+              {MODES.map((m) => (
+                <button
+                  key={m.id}
+                  type="button"
+                  className={mode === m.id ? 'is-active' : ''}
+                  onClick={() => switchMode(m.id)}
+                >
+                  {m.label}
+                </button>
+              ))}
+            </div>
+            <button
+              type="button"
+              className="icon-btn-sm"
+              onClick={() => setOpen(false)}
+              title="Ẩn thanh Pomodoro (vẫn chạy nền nếu đang đếm)"
+            >
+              <X size={14} />
+            </button>
+          </div>
 
-      {activeTaskTitle && (
-        <div className="pomo-task-row">
-          <span className="pomo-task-name" title={activeTaskTitle}>
-            {activeTaskTitle}
-          </span>
-          <button
-            type="button"
-            className="icon-btn-sm"
-            onClick={clearTask}
-            title="Bỏ gắn việc"
-          >
-            <X size={12} />
-          </button>
-        </div>
+          {activeTaskTitle && (
+            <div className="pomo-task-row">
+              <span className="pomo-task-name" title={activeTaskTitle}>
+                {activeTaskTitle}
+              </span>
+              <button
+                type="button"
+                className="icon-btn-sm"
+                onClick={clearTask}
+                title="Bỏ gắn việc"
+              >
+                <X size={12} />
+              </button>
+            </div>
+          )}
+
+          <div className="pomo-controls">
+            <span className="pomo-clock">{formatTimer(secondsLeft)}</span>
+            <div className="pomo-btns">
+              <button
+                type="button"
+                className="hub-btn is-primary pomo-play-btn"
+                onClick={toggleRunning}
+                aria-label={isRunning ? 'Tạm dừng' : 'Bắt đầu'}
+              >
+                {isRunning ? <Pause size={14} /> : <Play size={14} />}
+                <span>{isRunning ? 'Dừng' : 'Chạy'}</span>
+              </button>
+              <button
+                type="button"
+                className="icon-btn"
+                onClick={reset}
+                title="Đặt lại"
+                aria-label="Đặt lại bộ đếm"
+              >
+                <RotateCcw size={15} />
+              </button>
+            </div>
+          </div>
+        </motion.aside>
       )}
-
-      <div className="pomo-controls">
-        <span className="pomo-clock">{formatTimer(secondsLeft)}</span>
-        <div className="pomo-btns">
-          <button
-            type="button"
-            className="hub-btn is-primary pomo-play-btn"
-            onClick={toggleRunning}
-            aria-label={isRunning ? 'Tạm dừng' : 'Bắt đầu'}
-          >
-            {isRunning ? <Pause size={14} /> : <Play size={14} />}
-            <span>{isRunning ? 'Dừng' : 'Chạy'}</span>
-          </button>
-          <button
-            type="button"
-            className="icon-btn"
-            onClick={reset}
-            title="Đặt lại"
-            aria-label="Đặt lại bộ đếm"
-          >
-            <RotateCcw size={15} />
-          </button>
-        </div>
-      </div>
-    </aside>
+    </AnimatePresence>
   );
 }
