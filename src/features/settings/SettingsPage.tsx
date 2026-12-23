@@ -23,8 +23,8 @@ const THEME_OPTIONS: Array<{
   label: string;
   swatch: string;
 }> = [
-  { id: 'light', label: 'Sáng', swatch: '#0866ff' },
-  { id: 'dark', label: 'Tối', swatch: '#18191a' },
+  { id: 'light', label: 'Sáng', swatch: '#c85a7c' },
+  { id: 'dark', label: 'Tối', swatch: '#1f191d' },
 ];
 
 export function SettingsPage() {

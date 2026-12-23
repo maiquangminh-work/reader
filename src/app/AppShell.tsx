@@ -87,7 +87,7 @@ export function AppShell({ children }: { children: ReactNode }) {
     if (metaTheme) {
       metaTheme.setAttribute(
         'content',
-        theme === 'dark' ? '#242526' : '#0866ff'
+        theme === 'dark' ? '#1f191d' : '#c85a7c'
       );
     }
   }, [theme]);
