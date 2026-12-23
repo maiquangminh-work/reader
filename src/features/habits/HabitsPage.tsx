@@ -79,16 +79,11 @@ export function HabitsPage() {
     <div className="hub-page">
       <div className="hub-page-inner">
         <header className="home-hero">
-          <div>
-            <h1>Thói quen &amp; Sức khỏe</h1>
-            <p className="home-date">
-              Tick thói quen hằng ngày, xem chuỗi streak, heatmap 10 tuần và log sức khỏe nhanh.
-            </p>
-          </div>
+          <h1>Thói quen</h1>
           <span className="status-pill is-ok">
             <Activity size={13} />
             <span>
-              Hôm nay: {doneTodayCount}/{habits.length} thói quen
+              {doneTodayCount}/{habits.length}
             </span>
           </span>
         </header>

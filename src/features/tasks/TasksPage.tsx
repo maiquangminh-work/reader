@@ -115,12 +115,7 @@ export function TasksPage() {
     <div className="hub-page">
       <div className="hub-page-inner">
         <header className="home-hero">
-          <div>
-            <h1>Công việc &amp; Mục tiêu</h1>
-            <p className="home-date">
-              Quản lý việc hằng ngày riêng tư &amp; dùng chung cho 2 người, kèm Pomodoro tập trung.
-            </p>
-          </div>
+          <h1>Công việc</h1>
 
           <div className="tasks-header-actions">
             <button

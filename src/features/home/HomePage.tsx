@@ -2,21 +2,13 @@ import { useState } from 'react';
 import { format } from 'date-fns';
 import { vi } from 'date-fns/locale';
 import {
-  Activity,
-  BookOpen,
-  Calendar,
   CheckCircle2,
-  CheckSquare,
   Circle,
   Pause,
   Play,
-  ShieldCheck,
-  Sparkles,
-  Wallet,
+  Plus,
 } from 'lucide-react';
 import { Link, useNavigate } from 'react-router-dom';
-import { APP_MODULES, type AppModuleId } from '../../shared/config/appConfig.ts';
-import { isCloudAuthConfigured } from '../../shared/auth/supabaseClient.ts';
 import { useAppStore } from '../../shared/store/useAppStore.ts';
 import { usePomodoroStore } from '../../shared/store/usePomodoroStore.ts';
 import { formatTimer } from '../../app/PomodoroBar.tsx';
@@ -25,28 +17,9 @@ import { getLocalTodayKey, useTasksStore } from '../tasks/useTasksStore.ts';
 import { useCalendarStore } from '../calendar/useCalendarStore.ts';
 import { useHabitsStore } from '../habits/useHabitsStore.ts';
 
-function ModuleIcon({ id, size = 18 }: { id: AppModuleId; size?: number }) {
-  switch (id) {
-    case 'tasks':
-      return <CheckSquare size={size} />;
-    case 'calendar':
-      return <Calendar size={size} />;
-    case 'habits':
-      return <Activity size={size} />;
-    case 'reader':
-      return <BookOpen size={size} />;
-    case 'ailab':
-      return <Sparkles size={size} />;
-    case 'finance':
-      return <Wallet size={size} />;
-    default:
-      return <BookOpen size={size} />;
-  }
-}
-
 export function HomePage() {
   const navigate = useNavigate();
-  const enabledModules = useAppStore((s) => s.enabledModules);
+  const setQuickCaptureOpen = useAppStore((s) => s.setQuickCaptureOpen);
   const openDocs = useReaderStore((s) => s.openDocs);
   const frameMarks = useReaderStore((s) => s.frameMarks);
   const setActiveDocId = useReaderStore((s) => s.setActiveDocId);
@@ -62,22 +35,13 @@ export function HomePage() {
 
   const pomoSeconds = usePomodoroStore((s) => s.secondsLeft);
   const pomoRunning = usePomodoroStore((s) => s.isRunning);
-  const pomoCompleted = usePomodoroStore((s) => s.completedToday);
-  const pomoLastKey = usePomodoroStore((s) => s.lastDateKey);
   const togglePomo = usePomodoroStore((s) => s.toggleRunning);
 
   const [newTaskTitle, setNewTaskTitle] = useState('');
 
   const now = new Date();
   const todayKey = getLocalTodayKey();
-  const hour = now.getHours();
-  const greeting =
-    hour < 12 ? 'Chào buổi sáng' : hour < 18 ? 'Chào buổi chiều' : 'Chào buổi tối';
-  const dateLabel = format(now, "EEEE, dd 'tháng' MM", { locale: vi });
-
-  const featureModules = APP_MODULES.filter(
-    (m) => m.group === 'modules' && enabledModules[m.id]
-  );
+  const dateLabel = format(now, 'EEEE, dd/MM', { locale: vi });
 
   const todayTasks = tasks.filter(
     (t) => t.status !== 'done' && Boolean(t.dueDate && t.dueDate <= todayKey)
@@ -86,7 +50,6 @@ export function HomePage() {
   const doneHabitsToday = habits.filter((h) =>
     habitLogs.some((l) => l.habitId === h.id && l.logDate === todayKey && l.completed)
   ).length;
-  const completedSessions = pomoLastKey === todayKey ? pomoCompleted : 0;
 
   const handleQuickAddToday = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -100,9 +63,9 @@ export function HomePage() {
     <div className="hub-page">
       <div className="hub-page-inner">
         <header className="home-hero">
-          <div>
-            <h1>{greeting}</h1>
-            <p className="home-date">{dateLabel}</p>
+          <div className="home-title-inline">
+            <h1>Hôm nay</h1>
+            <span className="home-date-inline">{dateLabel}</span>
           </div>
 
           <div className="home-hero-actions">
@@ -110,25 +73,21 @@ export function HomePage() {
               type="button"
               className={`home-pomo-pill ${pomoRunning ? 'is-running' : ''}`}
               onClick={togglePomo}
-              title="Bắt đầu hoặc tạm dừng phiên tập trung 25 phút"
+              title="Pomodoro"
             >
-              {pomoRunning ? <Pause size={14} /> : <Play size={14} />}
-              <span style={{ fontFamily: 'var(--font-mono)', fontVariantNumeric: 'tabular-nums' }}>
+              {pomoRunning ? <Pause size={13} /> : <Play size={13} />}
+              <span style={{ fontVariantNumeric: 'tabular-nums' }}>
                 {formatTimer(pomoSeconds)}
               </span>
-              {completedSessions > 0 && (
-                <span style={{ fontWeight: 500, opacity: 0.78 }}>
-                  ({completedSessions})
-                </span>
-              )}
             </button>
 
-            {isCloudAuthConfigured && (
-              <span className="status-pill is-ok">
-                <ShieldCheck size={13} />
-                <span>Đã đồng bộ</span>
-              </span>
-            )}
+            <button
+              type="button"
+              className="hub-btn is-primary"
+              onClick={() => setQuickCaptureOpen(true)}
+            >
+              <Plus size={15} /> Việc mới
+            </button>
           </div>
         </header>
 
@@ -141,28 +100,26 @@ export function HomePage() {
                   <span className="hub-count-soft">{todayTasks.length}</span>
                 </h2>
                 <Link to="/tasks" className="hub-link">
-                  Xem tất cả
+                  Tất cả
                 </Link>
               </div>
 
               {todayTasks.length === 0 ? (
-                <p className="settings-note" style={{ marginTop: 0, marginBottom: 12 }}>
-                  Hôm nay đang gọn gàng. Thêm một việc mới bên dưới khi cần.
-                </p>
+                <p className="home-empty-line">Chưa có việc nào.</p>
               ) : (
                 <div className="home-todo-list">
-                  {todayTasks.slice(0, 6).map((task) => (
+                  {todayTasks.slice(0, 8).map((task) => (
                     <div key={task.id} className="home-todo-item">
                       <button
                         type="button"
                         className="icon-btn-sm"
                         onClick={() => void toggleTaskDone(task.id)}
-                        aria-label="Đánh dấu xong"
+                        aria-label="Xong"
                       >
                         {task.status === 'done' ? (
-                          <CheckCircle2 size={18} style={{ color: 'var(--ok-ink)' }} />
+                          <CheckCircle2 size={17} style={{ color: 'var(--ok-ink)' }} />
                         ) : (
-                          <Circle size={18} />
+                          <Circle size={17} />
                         )}
                       </button>
                       <span>{task.title}</span>
@@ -179,9 +136,9 @@ export function HomePage() {
                   type="text"
                   value={newTaskTitle}
                   onChange={(e) => setNewTaskTitle(e.target.value)}
-                  placeholder="Thêm việc cho hôm nay..."
+                  placeholder="Thêm việc..."
                 />
-                <button type="submit" className="hub-btn is-primary">
+                <button type="submit" className="hub-btn">
                   Thêm
                 </button>
               </form>
@@ -189,19 +146,17 @@ export function HomePage() {
 
             <div className="hub-card">
               <div className="hub-card-header">
-                <h2>Đang đọc gần đây</h2>
+                <h2>Đang đọc</h2>
                 <Link to="/reader" className="hub-link">
-                  Mở DocLens
+                  DocLens
                 </Link>
               </div>
 
               {openDocs.length === 0 ? (
-                <p className="settings-note" style={{ margin: 0 }}>
-                  Chưa có tài liệu nào đang mở. Mở DocLens để đọc PDF, Word, Excel hoặc ảnh scan.
-                </p>
+                <p className="home-empty-line">Chưa mở tài liệu.</p>
               ) : (
                 <div className="home-recent-list">
-                  {openDocs.slice(0, 4).map((doc) => {
+                  {openDocs.slice(0, 5).map((doc) => {
                     const markCount = frameMarks.filter(
                       (f) => f.docId === doc.id
                     ).length;
@@ -218,7 +173,7 @@ export function HomePage() {
                         <span className="home-recent-title">{doc.fileName}</span>
                         <span className="home-recent-meta">
                           {markCount > 0 ? `${markCount} khung · ` : ''}
-                          {doc.estimatedReadMinutes} phút
+                          {doc.estimatedReadMinutes}p
                         </span>
                       </button>
                     );
@@ -236,20 +191,18 @@ export function HomePage() {
                   <span className="hub-count-soft">{todayEvents.length}</span>
                 </h2>
                 <Link to="/calendar" className="hub-link">
-                  Mở lịch
+                  Lịch
                 </Link>
               </div>
               {todayEvents.length === 0 ? (
-                <p className="settings-note" style={{ margin: 0 }}>
-                  Chưa có sự kiện nào hôm nay. Bạn có thể xếp giờ từ danh sách việc.
-                </p>
+                <p className="home-empty-line">Không có lịch.</p>
               ) : (
                 <div className="home-todo-list" style={{ marginBottom: 0 }}>
-                  {todayEvents.slice(0, 5).map((evt) => (
+                  {todayEvents.slice(0, 6).map((evt) => (
                     <div key={evt.id} className="home-todo-item">
                       <span
                         className="home-recent-meta"
-                        style={{ fontFamily: 'var(--font-mono)', fontVariantNumeric: 'tabular-nums' }}
+                        style={{ fontVariantNumeric: 'tabular-nums', minWidth: 48 }}
                       >
                         {evt.allDay ? 'Cả ngày' : evt.startTime}
                       </span>
@@ -273,12 +226,10 @@ export function HomePage() {
                 </Link>
               </div>
               {habits.length === 0 ? (
-                <p className="settings-note" style={{ margin: 0 }}>
-                  Chưa có thói quen nào. Bắt đầu theo dõi chuỗi ngày của bạn tại mục Thói quen.
-                </p>
+                <p className="home-empty-line">Chưa có thói quen.</p>
               ) : (
                 <div className="home-todo-list" style={{ marginBottom: 0 }}>
-                  {habits.slice(0, 5).map((h) => {
+                  {habits.slice(0, 6).map((h) => {
                     const done = habitLogs.some(
                       (l) => l.habitId === h.id && l.logDate === todayKey && l.completed
                     );
@@ -291,9 +242,9 @@ export function HomePage() {
                           aria-label={done ? 'Bỏ tick' : 'Hoàn thành'}
                         >
                           {done ? (
-                            <CheckCircle2 size={18} style={{ color: 'var(--ok-ink)' }} />
+                            <CheckCircle2 size={17} style={{ color: 'var(--ok-ink)' }} />
                           ) : (
-                            <Circle size={18} />
+                            <Circle size={17} />
                           )}
                         </button>
                         <span
@@ -310,21 +261,6 @@ export function HomePage() {
                 </div>
               )}
             </div>
-          </div>
-        </section>
-
-        <section className="home-space-section">
-          <h2 className="home-space-heading">Không gian</h2>
-          <div className="home-space-dock">
-            {featureModules.map((mod) => (
-              <Link key={mod.id} to={mod.path} className="home-space-tile">
-                <span className="home-module-icon">
-                  <ModuleIcon id={mod.id} />
-                </span>
-                <strong>{mod.shortLabel === 'Đọc' ? 'DocLens' : mod.label}</strong>
-                <span>{mod.description}</span>
-              </Link>
-            ))}
           </div>
         </section>
       </div>

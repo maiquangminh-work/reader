@@ -82,12 +82,7 @@ export function SettingsPage() {
     <div className="hub-page">
       <div className="hub-page-inner">
         <header className="home-hero">
-          <div>
-            <h1>Cài đặt &amp; Bảo mật</h1>
-            <p className="home-date">
-              Tùy chỉnh giao diện, quyền dùng chung cho 2 người, sao lưu và bảo mật.
-            </p>
-          </div>
+          <h1>Cài đặt</h1>
         </header>
 
         <div className="settings-grid">

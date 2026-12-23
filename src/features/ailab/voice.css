@@ -8,14 +8,14 @@
   height: 54px;
   border-radius: 50%;
   border: none;
-  background: linear-gradient(135deg, #d87093 0%, #c85a7c 55%, #b24869 100%);
+  background: var(--rose-accent);
   color: #ffffff;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   cursor: pointer;
   z-index: 170;
-  box-shadow: 0 4px 14px rgba(200, 90, 124, 0.38), 0 2px 6px rgba(49, 27, 36, 0.14);
+  box-shadow: 0 2px 10px rgba(49, 27, 36, 0.2);
 }
 
 .voice-orb-btn::after {

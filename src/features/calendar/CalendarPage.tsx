@@ -220,12 +220,7 @@ export function CalendarPage() {
     <div className="hub-page">
       <div className="hub-page-inner">
         <header className="home-hero">
-          <div>
-            <h1>Lịch &amp; Kế hoạch</h1>
-            <p className="home-date">
-              Xem theo Ngày / Tuần / Tháng, lịch chung 2 người &amp; xếp Task vào khung giờ (Time Blocking).
-            </p>
-          </div>
+          <h1>Lịch</h1>
 
           <button
             type="button"

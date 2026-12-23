@@ -10,17 +10,18 @@
 .habit-list {
   display: flex;
   flex-direction: column;
-  gap: 8px;
 }
 
 .habit-row {
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 12px 14px;
-  border-radius: var(--radius-md);
-  border: 1px solid var(--border-light);
-  background: var(--bg-desk);
+  padding: 9px 2px;
+  border-bottom: 1px solid var(--border-light);
+}
+
+.habit-row:last-child {
+  border-bottom: none;
 }
 
 .habit-title {

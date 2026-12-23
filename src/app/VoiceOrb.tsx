@@ -4,7 +4,6 @@ import {
   CheckCircle2,
   Mic,
   Send,
-  Sparkles,
   Square,
   ThumbsDown,
   ThumbsUp,
@@ -340,14 +339,7 @@ export function VoiceOrb() {
             <div className="voice-panel-body">
               {turns.length === 0 ? (
                 <div className="voice-empty-hint">
-                  <Sparkles size={20} style={{ color: 'var(--rose-accent)', marginBottom: 6 }} />
-                  <p style={{ margin: 0 }}>
-                    Bấm micro để nói lệnh tự nhiên:
-                    <br />
-                    <em>“Nhắc tôi 8 giờ tối nay đọc xong chương 3”</em>
-                    <br />
-                    hoặc <em>“Đặt lịch họp 10 giờ sáng mai”</em>
-                  </p>
+                  Bấm micro để nói hoặc gõ lệnh bên dưới.
                 </div>
               ) : (
                 turns.map((turn) => (

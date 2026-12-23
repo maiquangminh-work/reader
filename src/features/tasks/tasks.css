@@ -69,19 +69,25 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 38px;
-  height: 38px;
-  border-radius: 999px;
-  border: 1px solid var(--border-light);
-  background: var(--bg-surface);
-  color: var(--ink-secondary);
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  border: none;
+  background: var(--bg-desk);
+  color: var(--ink-primary);
   cursor: pointer;
-  box-shadow: var(--shadow-sm);
-  transition: transform 140ms var(--ease-out), border-color 150ms var(--ease-out), color 150ms var(--ease-out), background-color 150ms var(--ease-out);
+  flex-shrink: 0;
+  transition: background-color 120ms var(--ease-out);
 }
 
 .hub-quick-icon-btn:active {
   transform: scale(0.93);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .hub-quick-icon-btn:hover {
+    background: var(--bg-tint);
+  }
 }
 
 .hub-quick-icon-btn.is-active {
@@ -255,10 +261,9 @@
 .task-card {
   background: var(--bg-surface);
   border: 1px solid var(--border-light);
-  border-radius: var(--radius-lg);
-  padding: 14px 18px;
-  box-shadow: var(--shadow-sm);
-  transition: border-color 160ms var(--ease-out);
+  border-radius: 10px;
+  padding: 10px 14px;
+  transition: border-color 140ms var(--ease-out);
 }
 
 @media (hover: hover) and (pointer: fine) {
@@ -457,23 +462,23 @@
   font-size: 12.5px;
 }
 
-/* Home Live Widgets */
+/* Home Live Widgets — flat hairline rows, zero boxes inside boxes */
 .home-todo-list {
   display: flex;
   flex-direction: column;
-  gap: 7px;
-  margin-bottom: 12px;
+  margin-bottom: 10px;
 }
 
 .home-todo-item {
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 9px 12px;
-  border-radius: var(--radius-md);
-  background: var(--bg-desk);
-  border: 1px solid var(--border-light);
-  transition: border-color 150ms var(--ease-out);
+  gap: 8px;
+  padding: 8px 2px;
+  border-bottom: 1px solid var(--border-light);
+}
+
+.home-todo-item:last-child {
+  border-bottom: none;
 }
 
 .home-todo-item span {
@@ -488,13 +493,14 @@
 .home-inline-form {
   display: flex;
   gap: 8px;
+  margin-top: 6px;
 }
 
 .home-inline-form input {
   flex: 1;
   min-width: 0;
-  padding: 9px 14px;
-  border-radius: 999px;
+  padding: 8px 11px;
+  border-radius: var(--radius-md);
   border: 1px solid var(--border-light);
   background: var(--bg-desk);
   color: var(--ink-primary);

@@ -13,7 +13,7 @@ import {
   Plus,
   Search,
   Settings,
-  Sparkles,
+  SlidersHorizontal,
   Sun,
   Timer,
   Wallet,
@@ -32,7 +32,7 @@ import { useCalendarStore } from '../features/calendar/useCalendarStore.ts';
 import { useHabitsStore } from '../features/habits/useHabitsStore.ts';
 import { useAiLabStore } from '../features/ailab/useAiLabStore.ts';
 import { CommandPalette } from './CommandPalette.tsx';
-import { PomodoroBar } from './PomodoroBar.tsx';
+import { PomodoroBar, formatTimer } from './PomodoroBar.tsx';
 import { QuickCaptureModal } from './QuickCaptureModal.tsx';
 import { VoiceOrb } from './VoiceOrb.tsx';
 
@@ -49,7 +49,7 @@ function ModuleNavIcon({ id, size = 17 }: { id: AppModuleId; size?: number }) {
     case 'reader':
       return <BookOpen size={size} />;
     case 'ailab':
-      return <Sparkles size={size} />;
+      return <SlidersHorizontal size={size} />;
     case 'finance':
       return <Wallet size={size} />;
     case 'settings':
@@ -70,6 +70,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   const setQuickCaptureOpen = useAppStore((s) => s.setQuickCaptureOpen);
   const pomoRunning = usePomodoroStore((s) => s.isRunning);
   const pomoOpen = usePomodoroStore((s) => s.isOpen);
+  const pomoSeconds = usePomodoroStore((s) => s.secondsLeft);
   const setPomoOpen = usePomodoroStore((s) => s.setOpen);
 
   const [isMoreOpen, setIsMoreOpen] = useState(false);
@@ -124,7 +125,6 @@ export function AppShell({ children }: { children: ReactNode }) {
             {!isRailCollapsed && (
               <span className="hub-brand-text">
                 <strong>{APP_CONFIG.appName}</strong>
-                <span>{APP_CONFIG.appSubtitle}</span>
               </span>
             )}
           </Link>
@@ -143,26 +143,7 @@ export function AppShell({ children }: { children: ReactNode }) {
         </div>
 
         {!isRailCollapsed ? (
-          <>
-            <div className="hub-quick-actions">
-              <button
-                type="button"
-                className="hub-quick-btn"
-                onClick={() => setQuickCaptureOpen(true)}
-                title="Thêm việc nhanh (Alt+N)"
-              >
-                <Plus size={15} /> Thêm nhanh
-              </button>
-              <button
-                type="button"
-                className={`hub-quick-icon-btn ${pomoRunning || pomoOpen ? 'is-active' : ''}`}
-                onClick={() => setPomoOpen(!pomoOpen)}
-                title="Bộ đếm Pomodoro"
-                aria-label="Mở Pomodoro"
-              >
-                <Timer size={16} />
-              </button>
-            </div>
+          <div className="hub-search-row">
             <button
               type="button"
               className="hub-cmd-trigger"
@@ -170,27 +151,37 @@ export function AppShell({ children }: { children: ReactNode }) {
             >
               <span className="hub-cmd-trigger-left">
                 <Search size={13} />
-                <span>Tìm nhanh...</span>
+                <span>Tìm...</span>
               </span>
-              <span className="hub-kbd">Ctrl K</span>
+              <span className="hub-kbd">⌘K</span>
             </button>
-          </>
+            <button
+              type="button"
+              className="hub-quick-icon-btn"
+              onClick={() => setQuickCaptureOpen(true)}
+              title="Thêm việc (Alt+N)"
+              aria-label="Thêm việc"
+            >
+              <Plus size={16} />
+            </button>
+          </div>
         ) : (
           <>
             <button
               type="button"
-              className="hub-quick-btn"
+              className="hub-nav-link is-compact"
               onClick={() => setQuickCaptureOpen(true)}
-              title="Thêm việc nhanh (Alt+N)"
-              aria-label="Thêm nhanh"
+              title="Thêm việc (Alt+N)"
+              aria-label="Thêm việc"
+              style={{ border: 'none', background: 'transparent', cursor: 'pointer' }}
             >
-              <Plus size={16} />
+              <Plus size={17} />
             </button>
             <button
               type="button"
               className="hub-nav-link is-compact"
               onClick={() => setCommandPaletteOpen(true)}
-              title="Tìm nhanh (Ctrl+K)"
+              title="Tìm (Ctrl+K)"
               style={{ border: 'none', background: 'transparent', cursor: 'pointer' }}
             >
               <Search size={17} />
@@ -260,8 +251,23 @@ export function AppShell({ children }: { children: ReactNode }) {
           <button
             type="button"
             className="hub-theme-btn"
+            onClick={() => setPomoOpen(!pomoOpen)}
+            title="Bộ đếm Pomodoro"
+            style={isRailCollapsed ? { justifyContent: 'center' } : undefined}
+          >
+            <Timer size={16} />
+            {!isRailCollapsed && (
+              <span style={{ fontVariantNumeric: 'tabular-nums' }}>
+                {pomoRunning ? formatTimer(pomoSeconds) : 'Pomodoro'}
+              </span>
+            )}
+          </button>
+
+          <button
+            type="button"
+            className="hub-theme-btn"
             onClick={cycleTheme}
-            title="Chuyển nhanh giao diện (Rose / Dark / Cream)"
+            title="Chuyển nhanh giao diện Sáng / Tối"
             style={isRailCollapsed ? { justifyContent: 'center' } : undefined}
           >
             {theme === 'dark' ? <Sun size={16} /> : <Moon size={16} />}

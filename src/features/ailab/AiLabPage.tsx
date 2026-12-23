@@ -228,12 +228,7 @@ export function AiLabPage() {
     <div className="hub-page">
       <div className="hub-page-inner">
         <header className="home-hero">
-          <div>
-            <h1>AI Lab &amp; Giọng nói</h1>
-            <p className="home-date">
-              Tạo và dạy các model cá nhân bằng tri thức, ví dụ mẫu, chấm điểm và dữ liệu giọng nói.
-            </p>
-          </div>
+          <h1>AI Lab</h1>
 
           <button
             type="button"
