@@ -1,0 +1,108 @@
+/* Design tokens supporting Pastel Rose (default), Warm Cream, and Dark Mode */
+:root,
+[data-theme='rose'] {
+  --bg-desk: #fdf5f7;
+  --bg-rail: #faf0f3;
+  --bg-surface: #ffffff;
+  --bg-tint: #f9e6ec;
+  --bg-tint-strong: #f4d2de;
+
+  --ink-primary: #311b24;
+  --ink-secondary: #5e404d;
+  --ink-muted: #886574;
+
+  --border-light: #eed5de;
+  --border-medium: #dfbcc8;
+
+  --rose-accent: #c85a7c;
+  --rose-accent-hover: #b24869;
+  --rose-soft: #fcebf0;
+  --rose-ink-on-accent: #ffffff;
+
+  --ok-bg: #e8f5ee;
+  --ok-ink: #1d6442;
+  --warn-bg: #fff6e5;
+  --warn-ink: #8a5a14;
+  --danger-bg: #fef1f2;
+  --danger-border: #f5c2c7;
+  --danger-ink: #9f1239;
+
+  --web-accent: #3d6f8a;
+  --web-soft: #eef6fa;
+  --web-border: #cfe1ea;
+
+  --shadow-sm: 0 1px 2px rgba(49, 27, 36, 0.05);
+  --shadow-md: 0 10px 30px rgba(49, 27, 36, 0.1);
+
+  --font-sans: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  --font-serif: 'Lora', Georgia, 'Times New Roman', serif;
+  --font-mono: 'JetBrains Mono', Consolas, monospace;
+
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 16px;
+}
+
+[data-theme='cream'] {
+  --bg-desk: #faf7f2;
+  --bg-rail: #f3eee5;
+  --bg-surface: #ffffff;
+  --bg-tint: #efe6d7;
+  --bg-tint-strong: #e4d6bf;
+
+  --ink-primary: #2d251b;
+  --ink-secondary: #5b4d3c;
+  --ink-muted: #84745f;
+
+  --border-light: #e5dccb;
+  --border-medium: #d4c6ae;
+
+  --rose-accent: #a6623e;
+  --rose-accent-hover: #8f5030;
+  --rose-soft: #f5ebe2;
+  --rose-ink-on-accent: #ffffff;
+
+  --ok-bg: #e7f3eb;
+  --ok-ink: #225c3d;
+  --warn-bg: #fdf1dc;
+  --warn-ink: #835412;
+  --danger-bg: #fbeeee;
+  --danger-border: #ebc2c2;
+  --danger-ink: #992222;
+}
+
+[data-theme='dark'] {
+  color-scheme: dark;
+  --bg-desk: #171316;
+  --bg-rail: #1f191d;
+  --bg-surface: #261f24;
+  --bg-tint: #32282f;
+  --bg-tint-strong: #41323b;
+
+  --ink-primary: #f6edf2;
+  --ink-secondary: #d4c1cb;
+  --ink-muted: #a48a98;
+
+  --border-light: #382c34;
+  --border-medium: #4b3b45;
+
+  --rose-accent: #e07698;
+  --rose-accent-hover: #ea8aa9;
+  --rose-soft: #31232b;
+  --rose-ink-on-accent: #1a0f14;
+
+  --ok-bg: #183225;
+  --ok-ink: #7ed7a8;
+  --warn-bg: #362816;
+  --warn-ink: #f3c46b;
+  --danger-bg: #3a1d24;
+  --danger-border: #6a2f3d;
+  --danger-ink: #ffa3b5;
+
+  --web-accent: #7ab3d0;
+  --web-soft: #1b2a33;
+  --web-border: #2c4452;
+
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.25);
+  --shadow-md: 0 14px 36px rgba(0, 0, 0, 0.45);
+}

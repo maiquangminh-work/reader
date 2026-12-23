@@ -205,6 +205,11 @@ const PROVIDER_DEFS: ProviderDefinition[] = [
 const localEnvSnapshot = new Map<string, string>();
 
 export function reloadLocalEnv(): void {
+  // Never read .env files from disk in production/cloud runtimes
+  if (process.env.VERCEL || process.env.NODE_ENV === 'production') {
+    return;
+  }
+
   const candidates = ['.env', '.env.local'];
   const foundKeys = new Map<string, string>();
 

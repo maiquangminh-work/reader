@@ -1,6 +1,7 @@
 // server/index.ts
 import express from "express";
 import cors from "cors";
+import helmet from "helmet";
 import multer from "multer";
 import fs2 from "node:fs/promises";
 import os from "node:os";
@@ -14,7 +15,7 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import mammoth from "mammoth";
 import WordExtractor from "word-extractor";
-import * as XLSX from "xlsx";
+import JSZip from "jszip";
 
 // server/analyzer/insightEngine.ts
 var DOMAIN_GLOSSARY = [
@@ -439,6 +440,9 @@ var PROVIDER_DEFS = [
 ];
 var localEnvSnapshot = /* @__PURE__ */ new Map();
 function reloadLocalEnv() {
+  if (process.env.VERCEL || process.env.NODE_ENV === "production") {
+    return;
+  }
   const candidates = [".env", ".env.local"];
   const foundKeys = /* @__PURE__ */ new Map();
   for (const file of candidates) {
@@ -1498,82 +1502,251 @@ async function parseLegacyDocFile(filePath) {
   ].filter((s) => typeof s === "string" && s.trim().length > 0).join("\n\n");
   return parsePlainTextToBlocks(parts);
 }
-function parseSpreadsheetBuffer(buffer) {
-  const workbook = XLSX.read(buffer, { type: "buffer", cellDates: true });
-  const blocks = [];
-  let idx = 0;
-  for (const sheetName of workbook.SheetNames) {
-    const sheet = workbook.Sheets[sheetName];
-    if (!sheet) continue;
-    const matrix = XLSX.utils.sheet_to_json(sheet, {
-      header: 1,
-      defval: "",
-      blankrows: false
-    });
-    if (matrix.length === 0) continue;
-    blocks.push({
-      id: `blk-${++idx}`,
-      kind: "sheet-header",
-      level: 1,
-      sheetName,
-      text: `B\u1EA3ng t\xEDnh: ${sheetName}`
-    });
-    let tableRows = [];
-    const flushSheetTable = () => {
-      if (tableRows.length === 0) return;
-      let maxColIndex = 0;
-      for (const r of tableRows) {
-        for (let c = r.length - 1; c >= 0; c--) {
-          if (r[c] !== "") {
-            if (c > maxColIndex) maxColIndex = c;
-            break;
-          }
-        }
-      }
-      const trimmedRows = tableRows.map((r) => r.slice(0, Math.min(maxColIndex + 1, 16)));
-      blocks.push({
-        id: `blk-${++idx}`,
-        kind: "table",
-        sheetName,
-        text: trimmedRows[0].filter(Boolean).join(" \u2014 "),
-        rows: trimmedRows
-      });
-      tableRows = [];
-    };
-    for (const rawRow of matrix) {
-      const cells = rawRow.map((cell) => {
-        if (cell === null || cell === void 0) return "";
-        if (cell instanceof Date) return cell.toISOString().slice(0, 10);
-        if (typeof cell === "number") {
-          return Number.isInteger(cell) ? cell.toLocaleString("vi-VN") : cell.toLocaleString("vi-VN", { maximumFractionDigits: 2 });
-        }
-        return String(cell).replace(/\s+/g, " ").trim();
-      });
-      const nonEmpty = cells.filter((c) => c.length > 0);
-      if (nonEmpty.length === 0) {
-        flushSheetTable();
-        continue;
-      }
-      if (nonEmpty.length === 1 && nonEmpty[0].length > 25 && tableRows.length === 0) {
-        const lineText = nonEmpty[0];
-        const headingLvl = detectHeadingLevel(lineText);
-        blocks.push({
-          id: `blk-${++idx}`,
-          kind: headingLvl ? "heading" : "paragraph",
-          level: headingLvl,
-          sheetName,
-          text: lineText
-        });
+function parseCsvToMatrix(csvText) {
+  const rows = [];
+  let row = [];
+  let field = "";
+  let inQuotes = false;
+  const text = csvText.replace(/^\uFEFF/, "");
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    const next = text[i + 1];
+    if (inQuotes) {
+      if (ch === '"' && next === '"') {
+        field += '"';
+        i += 1;
+      } else if (ch === '"') {
+        inQuotes = false;
       } else {
-        tableRows.push(cells);
+        field += ch;
+      }
+      continue;
+    }
+    if (ch === '"') {
+      inQuotes = true;
+    } else if (ch === ",") {
+      row.push(field.trim());
+      field = "";
+    } else if (ch === "\r" && next === "\n") {
+      row.push(field.trim());
+      if (row.some((c) => c.length > 0)) rows.push(row);
+      row = [];
+      field = "";
+      i += 1;
+    } else if (ch === "\n" || ch === "\r") {
+      row.push(field.trim());
+      if (row.some((c) => c.length > 0)) rows.push(row);
+      row = [];
+      field = "";
+    } else {
+      field += ch;
+    }
+  }
+  row.push(field.trim());
+  if (row.some((c) => c.length > 0)) rows.push(row);
+  return rows;
+}
+function decodeXmlEntities(raw) {
+  return raw.replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(
+    /&#x([0-9a-fA-F]+);/g,
+    (_m, hex) => String.fromCodePoint(Number.parseInt(hex, 16))
+  ).replace(
+    /&#(\d+);/g,
+    (_m, dec) => String.fromCodePoint(Number.parseInt(dec, 10))
+  );
+}
+function colRefToIndex(cellRef) {
+  const letters = cellRef.match(/^[A-Za-z]+/)?.[0]?.toUpperCase() ?? "";
+  let index = 0;
+  for (let i = 0; i < letters.length; i++) {
+    index = index * 26 + (letters.charCodeAt(i) - 64);
+  }
+  return Math.max(0, index - 1);
+}
+function extractXmlTextNodes(xmlFragment) {
+  const parts = [];
+  const tRegex = /<t(?:\s[^>]*)?>([\s\S]*?)<\/t>/g;
+  let m = null;
+  while ((m = tRegex.exec(xmlFragment)) !== null) {
+    parts.push(decodeXmlEntities(m[1]));
+  }
+  return parts.join("").replace(/\s+/g, " ").trim();
+}
+function getXmlAttr(attrs, name) {
+  const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const match = attrs.match(new RegExp(`(?:^|\\s)${escaped}\\s*=\\s*"([^"]*)"`));
+  return match ? decodeXmlEntities(match[1]) : void 0;
+}
+function parseSharedStringsXml(xml) {
+  const strings = [];
+  const siRegex = /<si(?:\s[^>]*)?>([\s\S]*?)<\/si>/g;
+  let m = null;
+  while ((m = siRegex.exec(xml)) !== null) {
+    strings.push(extractXmlTextNodes(m[1]));
+  }
+  return strings;
+}
+function parseWorkbookSheetsXml(workbookXml, relsXml) {
+  const targetByRelId = /* @__PURE__ */ new Map();
+  const relRegex = /<Relationship\b([^>]*?)\/?>/g;
+  let rm = null;
+  while ((rm = relRegex.exec(relsXml)) !== null) {
+    const id = getXmlAttr(rm[1], "Id");
+    const target = getXmlAttr(rm[1], "Target");
+    if (id && target) {
+      const cleaned = target.replace(/^\/+/, "");
+      const normalized = cleaned.startsWith("xl/") ? cleaned : `xl/${cleaned}`;
+      targetByRelId.set(id, normalized);
+    }
+  }
+  const sheets = [];
+  const sheetRegex = /<sheet\b([^>]*?)\/?>/g;
+  let sm = null;
+  let fallbackIdx = 1;
+  while ((sm = sheetRegex.exec(workbookXml)) !== null) {
+    const name = getXmlAttr(sm[1], "name") ?? `Sheet ${fallbackIdx}`;
+    const relId = getXmlAttr(sm[1], "r:id");
+    const resolvedPath = (relId ? targetByRelId.get(relId) : void 0) ?? `xl/worksheets/sheet${fallbackIdx}.xml`;
+    sheets.push({ name, path: resolvedPath });
+    fallbackIdx += 1;
+  }
+  return sheets;
+}
+function parseWorksheetXml(xml, sharedStrings) {
+  const matrix = [];
+  const rowRegex = /<row\b[^>]*>([\s\S]*?)<\/row>/g;
+  let rm = null;
+  while ((rm = rowRegex.exec(xml)) !== null) {
+    const rowBody = rm[1];
+    const cells = [];
+    const cellRegex = /<c\b([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g;
+    let cm = null;
+    let seqCol = 0;
+    while ((cm = cellRegex.exec(rowBody)) !== null) {
+      const attrs = cm[1] ?? "";
+      const body = cm[2] ?? "";
+      const ref = getXmlAttr(attrs, "r");
+      const colIdx = ref ? colRefToIndex(ref) : seqCol;
+      seqCol = colIdx + 1;
+      const cellType = getXmlAttr(attrs, "t") ?? "";
+      let value = "";
+      if (cellType === "inlineStr") {
+        const isMatch = body.match(/<is(?:\s[^>]*)?>([\s\S]*?)<\/is>/);
+        value = isMatch ? extractXmlTextNodes(isMatch[1]) : "";
+      } else {
+        const vMatch = body.match(/<v(?:\s[^>]*)?>([\s\S]*?)<\/v>/);
+        const rawVal = vMatch ? decodeXmlEntities(vMatch[1]).trim() : "";
+        if (cellType === "s") {
+          const sIdx = Number.parseInt(rawVal, 10);
+          value = Number.isFinite(sIdx) ? sharedStrings[sIdx] ?? "" : "";
+        } else if (cellType === "b") {
+          value = rawVal === "1" ? "TRUE" : rawVal === "0" ? "FALSE" : "";
+        } else if (!cellType || cellType === "n") {
+          const num = Number(rawVal);
+          if (rawVal !== "" && Number.isFinite(num)) {
+            value = Number.isInteger(num) ? num.toLocaleString("vi-VN") : num.toLocaleString("vi-VN", { maximumFractionDigits: 2 });
+          } else {
+            value = rawVal;
+          }
+        } else {
+          value = rawVal.replace(/\s+/g, " ").trim();
+        }
+      }
+      while (cells.length < colIdx) {
+        cells.push("");
+      }
+      cells[colIdx] = value;
+    }
+    if (cells.some((c) => c.length > 0)) {
+      matrix.push(cells);
+    }
+  }
+  return matrix;
+}
+function appendSheetMatrixBlocks(blocks, sheetName, matrix, nextId) {
+  if (matrix.length === 0) return;
+  blocks.push({
+    id: nextId(),
+    kind: "sheet-header",
+    level: 1,
+    sheetName,
+    text: `B\u1EA3ng t\xEDnh: ${sheetName}`
+  });
+  let tableRows = [];
+  const flushSheetTable = () => {
+    if (tableRows.length === 0) return;
+    let maxColIndex = 0;
+    for (const r of tableRows) {
+      for (let c = r.length - 1; c >= 0; c--) {
+        if (r[c] !== "") {
+          if (c > maxColIndex) maxColIndex = c;
+          break;
+        }
       }
     }
-    flushSheetTable();
-  }
-  return {
-    blocks,
-    sheetNames: workbook.SheetNames
+    const trimmedRows = tableRows.map((r) => r.slice(0, Math.min(maxColIndex + 1, 16)));
+    blocks.push({
+      id: nextId(),
+      kind: "table",
+      sheetName,
+      text: trimmedRows[0].filter(Boolean).join(" \u2014 "),
+      rows: trimmedRows
+    });
+    tableRows = [];
   };
+  for (const cells of matrix) {
+    const nonEmpty = cells.filter((c) => c.length > 0);
+    if (nonEmpty.length === 0) {
+      flushSheetTable();
+      continue;
+    }
+    if (nonEmpty.length === 1 && nonEmpty[0].length > 25 && tableRows.length === 0) {
+      const lineText = nonEmpty[0];
+      const headingLvl = detectHeadingLevel(lineText);
+      blocks.push({
+        id: nextId(),
+        kind: headingLvl ? "heading" : "paragraph",
+        level: headingLvl,
+        sheetName,
+        text: lineText
+      });
+    } else {
+      tableRows.push(cells);
+    }
+  }
+  flushSheetTable();
+}
+async function parseSpreadsheetBuffer(buffer, ext) {
+  if (ext === ".xls") {
+    throw new Error(
+      "\u0110\u1ECBnh d\u1EA1ng .xls c\u0169 \u0111\xE3 t\u1EA1m ng\u01B0ng h\u1ED7 tr\u1EE3 v\xEC l\xFD do b\u1EA3o m\u1EADt. Vui l\xF2ng m\u1EDF trong Excel/Google Sheets v\xE0 l\u01B0u l\u1EA1i th\xE0nh .xlsx."
+    );
+  }
+  const blocks = [];
+  let idx = 0;
+  const nextId = () => `blk-${++idx}`;
+  if (ext === ".csv") {
+    const matrix = parseCsvToMatrix(buffer.toString("utf-8"));
+    appendSheetMatrixBlocks(blocks, "CSV", matrix, nextId);
+    return { blocks, sheetNames: matrix.length > 0 ? ["CSV"] : [] };
+  }
+  const zip = await JSZip.loadAsync(buffer);
+  const sharedStringsXml = await zip.file("xl/sharedStrings.xml")?.async("string") ?? "";
+  const sharedStrings = sharedStringsXml ? parseSharedStringsXml(sharedStringsXml) : [];
+  const workbookXml = await zip.file("xl/workbook.xml")?.async("string") ?? "";
+  const relsXml = await zip.file("xl/_rels/workbook.xml.rels")?.async("string") ?? "";
+  const sheetRefs = parseWorkbookSheetsXml(workbookXml, relsXml);
+  const sheetNames = [];
+  for (const sheetRef of sheetRefs) {
+    const sheetXml = await zip.file(sheetRef.path)?.async("string");
+    if (!sheetXml) continue;
+    const matrix = parseWorksheetXml(sheetXml, sharedStrings);
+    if (matrix.length > 0) {
+      sheetNames.push(sheetRef.name);
+      appendSheetMatrixBlocks(blocks, sheetRef.name, matrix, nextId);
+    }
+  }
+  return { blocks, sheetNames };
 }
 function renderPdfPageWithLayout(pageData, pageNum) {
   return pageData.getTextContent({ normalizeWhitespace: false, disableCombineTextItems: false }).then((textContent) => {
@@ -1709,7 +1882,7 @@ async function parseDocumentFromPath(filePath, originalName, options) {
       rawBlocks = await parseLegacyDocFile(filePath);
     }
   } else if (ext === ".xls" || ext === ".xlsx" || ext === ".csv") {
-    const res = parseSpreadsheetBuffer(buffer);
+    const res = await parseSpreadsheetBuffer(buffer, ext);
     rawBlocks = res.blocks;
     sheetNames = res.sheetNames;
   } else if (ext === ".pdf") {
@@ -2288,11 +2461,373 @@ async function buildMergedDocxBuffer(docs, frameMarks = [], inlineMarks = []) {
   return Packer.toBuffer(wrapA4WordDocument(allChildren));
 }
 
+// server/middleware/auth.ts
+import crypto2 from "node:crypto";
+import { createClient } from "@supabase/supabase-js";
+var cfJwksCache = /* @__PURE__ */ new Map();
+function isProductionCloud() {
+  return Boolean(process.env.VERCEL || process.env.NODE_ENV === "production");
+}
+function isAuthEnforced() {
+  return isProductionCloud() || process.env.REQUIRE_AUTH === "true" || Boolean(
+    (process.env.SUPABASE_URL ?? "").trim() && (process.env.SUPABASE_ANON_KEY ?? "").trim()
+  );
+}
+function decodeBase64UrlJson(segment) {
+  try {
+    const raw = Buffer.from(segment, "base64url").toString("utf8");
+    return JSON.parse(raw);
+  } catch {
+    return null;
+  }
+}
+function getAllowedUserIds() {
+  const raw = (process.env.ALLOWED_USER_IDS ?? "").trim();
+  if (!raw) return /* @__PURE__ */ new Set();
+  return new Set(
+    raw.split(",").map((s) => s.trim()).filter(Boolean)
+  );
+}
+function extractJwtAal(token) {
+  const parts = token.split(".");
+  if (parts.length !== 3) return "aal1";
+  const payload = decodeBase64UrlJson(parts[1]);
+  return payload?.aal === "aal2" ? "aal2" : "aal1";
+}
+async function fetchCloudflareJwks(teamDomain) {
+  const now = Date.now();
+  const cached = cfJwksCache.get(teamDomain);
+  if (cached && cached.expiresAt > now) {
+    return cached.keys;
+  }
+  const certsUrl = `https://${teamDomain}/cdn-cgi/access/certs`;
+  const res = await fetch(certsUrl);
+  if (!res.ok) {
+    throw new Error("Kh\xF4ng th\u1EC3 t\u1EA3i ch\u1EE9ng ch\u1EC9 Cloudflare Access.");
+  }
+  const data = await res.json();
+  const keys = Array.isArray(data.keys) ? data.keys : [];
+  cfJwksCache.set(teamDomain, {
+    keys,
+    expiresAt: now + 60 * 60 * 1e3
+    // 1 hour cache
+  });
+  return keys;
+}
+async function verifyCloudflareAccessJwt(token, teamDomain, expectedAud) {
+  const parts = token.split(".");
+  if (parts.length !== 3) return false;
+  const [headerB64, payloadB64, signatureB64] = parts;
+  const header = decodeBase64UrlJson(headerB64);
+  const payload = decodeBase64UrlJson(payloadB64);
+  if (!header || !payload || header.alg !== "RS256" || !header.kid) {
+    return false;
+  }
+  const nowSec = Math.floor(Date.now() / 1e3);
+  if (typeof payload.exp !== "number" || payload.exp <= nowSec) {
+    return false;
+  }
+  if (typeof payload.nbf === "number" && payload.nbf > nowSec + 30) {
+    return false;
+  }
+  const expectedIssuer = `https://${teamDomain}`;
+  if (payload.iss !== expectedIssuer) {
+    return false;
+  }
+  const audList = Array.isArray(payload.aud) ? payload.aud : typeof payload.aud === "string" ? [payload.aud] : [];
+  if (!audList.includes(expectedAud)) {
+    return false;
+  }
+  const keys = await fetchCloudflareJwks(teamDomain);
+  const jwk = keys.find((k) => k.kid === header.kid && k.kty === "RSA");
+  if (!jwk) return false;
+  const publicKey = crypto2.createPublicKey({
+    key: jwk,
+    format: "jwk"
+  });
+  const signedData = Buffer.from(`${headerB64}.${payloadB64}`, "utf8");
+  const signature = Buffer.from(signatureB64, "base64url");
+  return crypto2.verify("RSA-SHA256", signedData, publicKey, signature);
+}
+async function requireAllowedUser(req, res, next) {
+  const cfTeamDomain = (process.env.CF_ACCESS_TEAM_DOMAIN ?? "").trim().replace(/^https?:\/\//i, "").replace(/\/+$/, "");
+  const cfAud = (process.env.CF_ACCESS_AUD ?? "").trim();
+  if (cfTeamDomain && cfAud) {
+    const cfToken = (req.header("Cf-Access-Jwt-Assertion") ?? "").trim();
+    if (!cfToken) {
+      res.status(401).json({
+        error: "Thi\u1EBFu x\xE1c th\u1EF1c l\u1EDBp b\u1EA3o v\u1EC7 Cloudflare Access."
+      });
+      return;
+    }
+    try {
+      const ok = await verifyCloudflareAccessJwt(cfToken, cfTeamDomain, cfAud);
+      if (!ok) {
+        res.status(403).json({
+          error: "Ch\u1EE9ng th\u1EF1c Cloudflare Access kh\xF4ng h\u1EE3p l\u1EC7 ho\u1EB7c \u0111\xE3 h\u1EBFt h\u1EA1n."
+        });
+        return;
+      }
+    } catch {
+      res.status(503).json({
+        error: "Kh\xF4ng th\u1EC3 x\xE1c minh ch\u1EE9ng th\u1EF1c l\u1EDBp b\u1EA3o v\u1EC7 bi\xEAn."
+      });
+      return;
+    }
+  }
+  if (!isAuthEnforced()) {
+    req.authUser = {
+      id: "local-dev",
+      email: "local@dev",
+      aal: "aal1"
+    };
+    next();
+    return;
+  }
+  const supabaseUrl = (process.env.SUPABASE_URL ?? "").trim();
+  const supabaseAnonKey = (process.env.SUPABASE_ANON_KEY ?? "").trim();
+  const allowedIds = getAllowedUserIds();
+  if (!supabaseUrl || !supabaseAnonKey || allowedIds.size === 0) {
+    res.status(503).json({
+      error: "H\u1EC7 th\u1ED1ng x\xE1c th\u1EF1c ch\u01B0a \u0111\u01B0\u1EE3c c\u1EA5u h\xECnh \u0111\u1EA7y \u0111\u1EE7 tr\xEAn m\xE1y ch\u1EE7."
+    });
+    return;
+  }
+  const authHeader = (req.header("Authorization") ?? "").trim();
+  const match = authHeader.match(/^Bearer\s+(.+)$/i);
+  const token = match?.[1]?.trim() ?? "";
+  if (!token) {
+    res.status(401).json({ error: "Vui l\xF2ng \u0111\u0103ng nh\u1EADp \u0111\u1EC3 ti\u1EBFp t\u1EE5c." });
+    return;
+  }
+  try {
+    const client = createClient(supabaseUrl, supabaseAnonKey, {
+      auth: {
+        persistSession: false,
+        autoRefreshToken: false,
+        detectSessionInUrl: false
+      }
+    });
+    const { data, error } = await client.auth.getUser(token);
+    if (error || !data.user) {
+      res.status(401).json({
+        error: "Phi\xEAn \u0111\u0103ng nh\u1EADp kh\xF4ng h\u1EE3p l\u1EC7 ho\u1EB7c \u0111\xE3 h\u1EBFt h\u1EA1n."
+      });
+      return;
+    }
+    if (!allowedIds.has(data.user.id)) {
+      res.status(403).json({
+        error: "T\xE0i kho\u1EA3n n\xE0y kh\xF4ng n\u1EB1m trong danh s\xE1ch \u0111\u01B0\u1EE3c ph\xE9p truy c\u1EADp."
+      });
+      return;
+    }
+    const aal = extractJwtAal(token);
+    if (process.env.REQUIRE_MFA === "true" && aal !== "aal2") {
+      res.status(403).json({
+        error: "Y\xEAu c\u1EA7u x\xE1c th\u1EF1c 2 l\u1EDBp (MFA).",
+        code: "MFA_REQUIRED"
+      });
+      return;
+    }
+    req.authUser = {
+      id: data.user.id,
+      email: data.user.email ?? "",
+      aal
+    };
+    next();
+  } catch {
+    res.status(401).json({ error: "Kh\xF4ng th\u1EC3 x\xE1c minh phi\xEAn \u0111\u0103ng nh\u1EADp." });
+  }
+}
+
+// server/middleware/rateLimit.ts
+import { rateLimit } from "express-rate-limit";
+var apiLimiter = rateLimit({
+  windowMs: 15 * 60 * 1e3,
+  max: 120,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: {
+    error: "Qu\xE1 nhi\u1EC1u y\xEAu c\u1EA7u trong th\u1EDDi gian ng\u1EAFn. Vui l\xF2ng th\u1EED l\u1EA1i sau \xEDt ph\xFAt."
+  }
+});
+var aiLimiter = rateLimit({
+  windowMs: 10 * 60 * 1e3,
+  max: 30,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: {
+    error: "\u0110\xE3 ch\u1EA1m gi\u1EDBi h\u1EA1n l\u01B0\u1EE3t g\u1ECDi AI t\u1EA1m th\u1EDDi. Vui l\xF2ng \u0111\u1EE3i \xEDt ph\xFAt r\u1ED3i th\u1EED l\u1EA1i."
+  }
+});
+var uploadLimiter = rateLimit({
+  windowMs: 10 * 60 * 1e3,
+  max: 20,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: {
+    error: "\u0110\xE3 ch\u1EA1m gi\u1EDBi h\u1EA1n t\u1EA3i file l\xEAn t\u1EA1m th\u1EDDi. Vui l\xF2ng \u0111\u1EE3i \xEDt ph\xFAt r\u1ED3i th\u1EED l\u1EA1i."
+  }
+});
+
+// server/middleware/uploadSecurity.ts
+import { fileTypeFromFile } from "file-type";
+var BLOCKED_MIMES = /* @__PURE__ */ new Set([
+  "application/x-msdownload",
+  "application/x-dosexec",
+  "application/x-elf",
+  "application/x-mach-binary",
+  "application/x-sh",
+  "application/x-shellscript",
+  "text/html",
+  "image/svg+xml",
+  "application/javascript",
+  "text/javascript"
+]);
+var EXPECTED_MIMES_BY_EXT = {
+  ".pdf": ["application/pdf"],
+  ".png": ["image/png"],
+  ".jpg": ["image/jpeg"],
+  ".jpeg": ["image/jpeg"],
+  ".webp": ["image/webp"],
+  ".docx": [
+    "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    "application/zip",
+    "application/x-zip-compressed"
+  ],
+  ".xlsx": [
+    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    "application/zip",
+    "application/x-zip-compressed"
+  ],
+  ".doc": ["application/x-cfb", "application/msword"],
+  ".xls": ["application/x-cfb", "application/vnd.ms-excel"]
+};
+var TEXT_EXTENSIONS = /* @__PURE__ */ new Set([".txt", ".md", ".csv", ".rtf", ".json"]);
+async function validateUploadedFileMagicBytes(filePath, ext) {
+  const normalizedExt = ext.toLowerCase();
+  const detected = await fileTypeFromFile(filePath);
+  if (detected && BLOCKED_MIMES.has(detected.mime)) {
+    throw new Error(`Lo\u1EA1i t\u1EC7p kh\xF4ng \u0111\u01B0\u1EE3c ph\xE9p v\xEC l\xFD do b\u1EA3o m\u1EADt (${detected.mime}).`);
+  }
+  const expected = EXPECTED_MIMES_BY_EXT[normalizedExt];
+  if (expected) {
+    if (!detected) {
+      throw new Error(
+        `N\u1ED9i dung t\u1EC7p kh\xF4ng kh\u1EDBp v\u1EDBi \u0111\u1ECBnh d\u1EA1ng ${normalizedExt}. Vui l\xF2ng ki\u1EC3m tra l\u1EA1i file.`
+      );
+    }
+    if (!expected.includes(detected.mime)) {
+      throw new Error(
+        `Ch\u1EEF k\xFD nh\u1ECB ph\xE2n (${detected.mime}) kh\xF4ng kh\u1EDBp v\u1EDBi ph\u1EA7n m\u1EDF r\u1ED9ng ${normalizedExt}.`
+      );
+    }
+    return;
+  }
+  if (TEXT_EXTENSIONS.has(normalizedExt)) {
+    if (detected) {
+      throw new Error(
+        `T\u1EC7p v\u0103n b\u1EA3n ${normalizedExt} l\u1EA1i ch\u1EE9a d\u1EEF li\u1EC7u nh\u1ECB ph\xE2n kh\xF4ng h\u1EE3p l\u1EC7 (${detected.mime}).`
+      );
+    }
+    return;
+  }
+  throw new Error(`\u0110\u1ECBnh d\u1EA1ng ${normalizedExt || "(kh\xF4ng r\xF5)"} ch\u01B0a \u0111\u01B0\u1EE3c h\u1ED7 tr\u1EE3.`);
+}
+
+// server/middleware/validate.ts
+import { z } from "zod";
+var blockSchema = z.object({
+  id: z.string().min(1).max(128),
+  kind: z.string().min(1).max(64),
+  text: z.string().max(1e5),
+  rows: z.array(z.array(z.string().max(1e4)).max(200)).max(2e3).optional()
+}).passthrough();
+var frameMarkSchema = z.object({
+  id: z.string().min(1).max(128),
+  docId: z.string().min(1).max(128),
+  blockId: z.string().min(1).max(128),
+  color: z.enum(["yellow", "green", "blue", "pink"]),
+  note: z.string().max(5e3).optional(),
+  createdAt: z.string().max(64)
+}).passthrough();
+var inlineMarkSchema = z.object({
+  id: z.string().min(1).max(128),
+  docId: z.string().min(1).max(128),
+  blockId: z.string().min(1).max(128),
+  text: z.string().max(2e3),
+  style: z.enum(["highlight", "bold", "bold-highlight"]),
+  color: z.enum(["yellow", "green", "blue", "pink"]),
+  createdAt: z.string().max(64)
+}).passthrough();
+var exportDocumentPayloadSchema = z.object({
+  id: z.string().max(128).optional(),
+  fileName: z.string().min(1).max(255),
+  extension: z.string().max(20),
+  wordCount: z.number().nonnegative().max(5e6),
+  blocks: z.array(blockSchema).max(1e4)
+}).passthrough();
+var openLocalSchema = z.object({
+  filePath: z.string().min(1).max(1024)
+});
+var exportDocxSchema = z.object({
+  document: exportDocumentPayloadSchema,
+  frameMarks: z.array(frameMarkSchema).max(5e3).optional().default([]),
+  inlineMarks: z.array(inlineMarkSchema).max(1e4).optional().default([])
+});
+var exportMergedDocxSchema = z.object({
+  documents: z.array(exportDocumentPayloadSchema).min(1).max(30),
+  frameMarks: z.array(frameMarkSchema).max(1e4).optional().default([]),
+  inlineMarks: z.array(inlineMarkSchema).max(2e4).optional().default([])
+});
+var aiDocSchema = z.object({
+  fileName: z.string().min(1).max(255),
+  blocks: z.array(
+    z.object({
+      id: z.string().min(1).max(128),
+      kind: z.string().min(1).max(64),
+      text: z.string().max(1e5),
+      rows: z.array(z.array(z.string().max(1e4)).max(200)).max(1e3).optional()
+    })
+  ).max(5e3)
+});
+var aiAnalyzeSchema = z.object({
+  provider: z.string().max(64).optional(),
+  groundingMode: z.enum(["internal-only", "with-web-sources"]).optional(),
+  action: z.enum(["summarize", "auto-frame", "explain-selection", "ask"]),
+  question: z.string().max(8e3).optional(),
+  selectedText: z.string().max(8e3).optional(),
+  history: z.array(
+    z.object({
+      role: z.enum(["user", "assistant"]),
+      content: z.string().max(1e4)
+    })
+  ).max(40).optional(),
+  document: aiDocSchema,
+  documents: z.array(aiDocSchema).max(30).optional()
+});
+function validateBody(schema) {
+  return (req, res, next) => {
+    const parsed = schema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({
+        error: "D\u1EEF li\u1EC7u g\u1EEDi l\xEAn kh\xF4ng h\u1EE3p l\u1EC7."
+      });
+      return;
+    }
+    req.body = parsed.data;
+    next();
+  };
+}
+
 // server/index.ts
 reloadLocalEnv();
 var app = express();
 var PORT = Number(process.env.PORT) || 3001;
-var DEFAULT_CORPUS_DIR = "C:\\Users\\MinhMQ\\Downloads\\[PNT MATERIAL]CTKTM BCTC cap nhat lan 3 ban hanh";
+function getLocalCorpusDir() {
+  if (isProductionCloud()) return "";
+  return (process.env.LOCAL_CORPUS_DIR ?? "").trim();
+}
 var SUPPORTED_EXTENSIONS = /* @__PURE__ */ new Set([
   ".doc",
   ".docx",
@@ -2307,12 +2842,45 @@ var SUPPORTED_EXTENSIONS = /* @__PURE__ */ new Set([
   ".txt",
   ".md",
   ".rtf",
-  ".html",
-  ".htm",
   ".json"
 ]);
-app.use(cors());
-app.use(express.json({ limit: "15mb" }));
+app.disable("x-powered-by");
+app.set("trust proxy", 1);
+app.use(
+  helmet({
+    contentSecurityPolicy: false,
+    crossOriginResourcePolicy: { policy: "same-origin" }
+  })
+);
+function getAllowedOrigins() {
+  const configured = (process.env.ALLOWED_ORIGINS ?? "").trim();
+  const origins = configured ? configured.split(",").map((o) => o.trim().replace(/\/+$/, "")).filter(Boolean) : [];
+  if (!isProductionCloud()) {
+    origins.push("http://localhost:5173", "http://127.0.0.1:5173");
+  }
+  return new Set(origins);
+}
+app.use(
+  cors({
+    origin: (origin, callback) => {
+      if (!origin) {
+        callback(null, true);
+        return;
+      }
+      const allowed = getAllowedOrigins();
+      const normalized = origin.replace(/\/+$/, "");
+      if (allowed.has(normalized)) {
+        callback(null, true);
+        return;
+      }
+      callback(null, false);
+    },
+    credentials: true
+  })
+);
+var smallJson = express.json({ limit: "2mb" });
+var largeJson = express.json({ limit: "10mb" });
+app.use(smallJson);
 var uploadDir = path3.join(os.tmpdir(), "doclens-uploads");
 var storage = multer.diskStorage({
   destination: async (_req, _file, cb) => {
@@ -2321,15 +2889,20 @@ var storage = multer.diskStorage({
   },
   filename: (_req, file, cb) => {
     const safeSuffix = `${Date.now()}-${Math.round(Math.random() * 1e6)}`;
-    const ext = path3.extname(file.originalname);
+    const ext = path3.extname(file.originalname).toLowerCase();
     cb(null, `upload-${safeSuffix}${ext}`);
   }
 });
 var upload = multer({
   storage,
   limits: { fileSize: 50 * 1024 * 1024 }
-  // 50 MB max per file
 });
+function isPathWithinDirectory(targetPath, rootDir) {
+  const resolvedRoot = path3.resolve(rootDir);
+  const resolvedTarget = path3.resolve(targetPath);
+  const rel = path3.relative(resolvedRoot, resolvedTarget);
+  return rel !== "" && !rel.startsWith("..") && !path3.isAbsolute(rel);
+}
 async function scanDirectoryTree(dirPath) {
   const dirName = path3.basename(dirPath);
   const entries = await fs2.readdir(dirPath, { withFileTypes: true });
@@ -2378,14 +2951,14 @@ async function scanDirectoryTree(dirPath) {
   };
 }
 app.get("/api/health", (_req, res) => {
-  res.json({
-    ok: true,
-    defaultCorpusDir: DEFAULT_CORPUS_DIR,
-    supportedExtensions: Array.from(SUPPORTED_EXTENSIONS)
-  });
+  res.json({ ok: true });
 });
+app.use("/api/library", apiLimiter, requireAllowedUser);
+app.use("/api/documents", apiLimiter, requireAllowedUser);
+app.use("/api/ai", apiLimiter, requireAllowedUser);
 app.get("/api/library/tree", async (req, res) => {
-  if (process.env.VERCEL) {
+  const allowedRoot = getLocalCorpusDir();
+  if (isProductionCloud() || !allowedRoot) {
     res.json({
       rootPath: "",
       totalFiles: 0,
@@ -2395,24 +2968,30 @@ app.get("/api/library/tree", async (req, res) => {
     return;
   }
   const explicitDir = typeof req.query.dir === "string" ? req.query.dir.trim() : "";
-  const isDefaultLookup = !explicitDir || explicitDir === DEFAULT_CORPUS_DIR;
-  const requestedRoot = explicitDir || DEFAULT_CORPUS_DIR;
+  const requestedRoot = explicitDir || allowedRoot;
   try {
-    const resolvedRoot = path3.resolve(requestedRoot);
-    const stat = await fs2.stat(resolvedRoot);
+    const resolvedAllowed = path3.resolve(allowedRoot);
+    const resolvedRequested = path3.resolve(requestedRoot);
+    if (resolvedRequested !== resolvedAllowed && !isPathWithinDirectory(resolvedRequested, resolvedAllowed)) {
+      res.status(403).json({
+        error: "Ch\u1EC9 \u0111\u01B0\u1EE3c ph\xE9p duy\u1EC7t th\u01B0 m\u1EE5c n\u1EB1m trong ph\u1EA1m vi LOCAL_CORPUS_DIR \u0111\xE3 c\u1EA5u h\xECnh."
+      });
+      return;
+    }
+    const stat = await fs2.stat(resolvedRequested);
     if (!stat.isDirectory()) {
       res.status(400).json({ error: "\u0110\u01B0\u1EDDng d\u1EABn kh\xF4ng ph\u1EA3i l\xE0 th\u01B0 m\u1EE5c h\u1EE3p l\u1EC7." });
       return;
     }
-    const scanned = await scanDirectoryTree(resolvedRoot);
+    const scanned = await scanDirectoryTree(resolvedRequested);
     res.json({
-      rootPath: resolvedRoot,
+      rootPath: resolvedRequested,
       totalFiles: scanned.count,
       tree: scanned.node
     });
   } catch (err) {
     const code = err?.code;
-    if (isDefaultLookup && code === "ENOENT") {
+    if (code === "ENOENT") {
       res.json({
         rootPath: "",
         totalFiles: 0,
@@ -2420,135 +2999,156 @@ app.get("/api/library/tree", async (req, res) => {
       });
       return;
     }
-    const message = err instanceof Error ? err.message : "Kh\xF4ng th\u1EC3 \u0111\u1ECDc th\u01B0 m\u1EE5c.";
     res.status(404).json({
-      error: `Kh\xF4ng t\xECm th\u1EA5y ho\u1EB7c kh\xF4ng th\u1EC3 truy c\u1EADp th\u01B0 m\u1EE5c: ${message}`
+      error: "Kh\xF4ng t\xECm th\u1EA5y ho\u1EB7c kh\xF4ng th\u1EC3 truy c\u1EADp th\u01B0 m\u1EE5c."
     });
   }
 });
-app.post("/api/documents/open-local", async (req, res) => {
-  try {
-    const { filePath } = req.body;
-    if (!filePath || typeof filePath !== "string") {
-      res.status(400).json({ error: "Thi\u1EBFu \u0111\u01B0\u1EDDng d\u1EABn file c\u1EA7n m\u1EDF." });
-      return;
-    }
-    const resolved = path3.resolve(filePath);
-    const ext = path3.extname(resolved).toLowerCase();
-    if (!SUPPORTED_EXTENSIONS.has(ext)) {
-      res.status(400).json({
-        error: `\u0110\u1ECBnh d\u1EA1ng ${ext || "(kh\xF4ng r\xF5)"} ch\u01B0a \u0111\u01B0\u1EE3c h\u1ED7 tr\u1EE3.`
+app.post(
+  "/api/documents/open-local",
+  validateBody(openLocalSchema),
+  async (req, res) => {
+    const allowedRoot = getLocalCorpusDir();
+    if (isProductionCloud() || !allowedRoot) {
+      res.status(403).json({
+        error: "T\xEDnh n\u0103ng \u0111\u1ECDc file c\u1EE5c b\u1ED9 b\u1ECB t\u1EAFt tr\xEAn m\xF4i tr\u01B0\u1EDDng cloud."
       });
       return;
     }
-    const parsed = await parseDocumentFromPath(resolved);
-    res.json({ document: parsed });
-  } catch (err) {
-    const message = err instanceof Error ? err.message : "L\u1ED7i kh\xF4ng x\xE1c \u0111\u1ECBnh khi gi\u1EA3i m\xE3 t\xE0i li\u1EC7u.";
-    res.status(500).json({
-      error: `Kh\xF4ng th\u1EC3 \u0111\u1ECDc n\u1ED9i dung t\xE0i li\u1EC7u: ${message}`
-    });
-  }
-});
-app.post("/api/documents/upload", upload.array("files", 30), async (req, res) => {
-  const uploadedFiles = req.files ?? [];
-  if (uploadedFiles.length === 0) {
-    res.status(400).json({ error: "Ch\u01B0a c\xF3 file n\xE0o \u0111\u01B0\u1EE3c t\u1EA3i l\xEAn." });
-    return;
-  }
-  const results = [];
-  const errors = [];
-  const forceVisionOcr = req.query.ocr === "true" || req.body?.ocr === "true";
-  for (const file of uploadedFiles) {
-    let originalName = file.originalname;
     try {
-      const decoded = Buffer.from(file.originalname, "latin1").toString("utf8");
-      if (!decoded.includes("\uFFFD")) {
-        originalName = decoded;
+      const { filePath } = req.body;
+      const resolved = path3.resolve(filePath);
+      if (!isPathWithinDirectory(resolved, allowedRoot)) {
+        res.status(403).json({
+          error: "\u0110\u01B0\u1EDDng d\u1EABn file n\u1EB1m ngo\xE0i th\u01B0 m\u1EE5c LOCAL_CORPUS_DIR \u0111\u01B0\u1EE3c ph\xE9p."
+        });
+        return;
       }
+      const ext = path3.extname(resolved).toLowerCase();
+      if (!SUPPORTED_EXTENSIONS.has(ext)) {
+        res.status(400).json({
+          error: `\u0110\u1ECBnh d\u1EA1ng ${ext || "(kh\xF4ng r\xF5)"} ch\u01B0a \u0111\u01B0\u1EE3c h\u1ED7 tr\u1EE3.`
+        });
+        return;
+      }
+      const parsed = await parseDocumentFromPath(resolved);
+      res.json({ document: parsed });
     } catch {
+      res.status(500).json({
+        error: "Kh\xF4ng th\u1EC3 \u0111\u1ECDc n\u1ED9i dung t\xE0i li\u1EC7u c\u1EE5c b\u1ED9."
+      });
     }
+  }
+);
+app.post(
+  "/api/documents/upload",
+  uploadLimiter,
+  upload.array("files", 30),
+  async (req, res) => {
+    const uploadedFiles = req.files ?? [];
+    if (uploadedFiles.length === 0) {
+      res.status(400).json({ error: "Ch\u01B0a c\xF3 file n\xE0o \u0111\u01B0\u1EE3c t\u1EA3i l\xEAn." });
+      return;
+    }
+    const results = [];
+    const errors = [];
+    const forceVisionOcr = req.query.ocr === "true" || req.body?.ocr === "true";
+    for (const file of uploadedFiles) {
+      let originalName = path3.basename(file.originalname);
+      try {
+        const decoded = Buffer.from(originalName, "latin1").toString("utf8");
+        if (!decoded.includes("\uFFFD")) {
+          originalName = path3.basename(decoded);
+        }
+      } catch {
+      }
+      const ext = path3.extname(originalName).toLowerCase();
+      try {
+        if (!SUPPORTED_EXTENSIONS.has(ext)) {
+          throw new Error(`\u0110\u1ECBnh d\u1EA1ng ${ext || "(kh\xF4ng r\xF5)"} ch\u01B0a \u0111\u01B0\u1EE3c h\u1ED7 tr\u1EE3.`);
+        }
+        await validateUploadedFileMagicBytes(file.path, ext);
+        const doc = await parseDocumentFromPath(file.path, originalName, {
+          forceVisionOcr
+        });
+        doc.filePath = void 0;
+        results.push(doc);
+      } catch (err) {
+        errors.push({
+          fileName: originalName,
+          message: err instanceof Error ? err.message : "L\u1ED7i gi\u1EA3i m\xE3 file"
+        });
+      } finally {
+        await fs2.unlink(file.path).catch(() => void 0);
+      }
+    }
+    res.json({ documents: results, errors });
+  }
+);
+app.post(
+  "/api/documents/export-docx",
+  largeJson,
+  validateBody(exportDocxSchema),
+  async (req, res) => {
     try {
-      const doc = await parseDocumentFromPath(file.path, originalName, {
-        forceVisionOcr
-      });
-      doc.filePath = void 0;
-      results.push(doc);
-    } catch (err) {
-      errors.push({
-        fileName: originalName,
-        message: err instanceof Error ? err.message : "L\u1ED7i gi\u1EA3i m\xE3 file"
-      });
-    } finally {
-      await fs2.unlink(file.path).catch(() => void 0);
+      const body = req.body;
+      const buffer = await buildDocxBuffer(
+        {
+          id: body.document.id ?? "doc-export",
+          fileName: body.document.fileName,
+          extension: body.document.extension,
+          wordCount: body.document.wordCount,
+          blocks: body.document.blocks
+        },
+        body.frameMarks,
+        body.inlineMarks
+      );
+      const baseName = body.document.fileName.replace(/\.[^.]+$/, "") || "tai-lieu";
+      const safeAscii = baseName.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-zA-Z0-9_-]+/g, "-").replace(/^-+|-+$/g, "") || "tai-lieu";
+      const utf8FileName = encodeURIComponent(`${baseName}.docx`);
+      res.setHeader(
+        "Content-Type",
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+      );
+      res.setHeader(
+        "Content-Disposition",
+        `attachment; filename="${safeAscii}.docx"; filename*=UTF-8''${utf8FileName}`
+      );
+      res.setHeader("Content-Length", String(buffer.length));
+      res.send(buffer);
+    } catch {
+      res.status(500).json({ error: "Kh\xF4ng th\u1EC3 chuy\u1EC3n sang file Word." });
     }
   }
-  res.json({ documents: results, errors });
-});
-app.post("/api/documents/export-docx", async (req, res) => {
-  try {
-    const body = req.body;
-    if (!body?.document?.fileName || !Array.isArray(body.document.blocks)) {
-      res.status(400).json({ error: "Thi\u1EBFu d\u1EEF li\u1EC7u t\xE0i li\u1EC7u \u0111\u1EC3 chuy\u1EC3n sang Word." });
-      return;
+);
+app.post(
+  "/api/documents/export-docx-merged",
+  largeJson,
+  validateBody(exportMergedDocxSchema),
+  async (req, res) => {
+    try {
+      const body = req.body;
+      const buffer = await buildMergedDocxBuffer(
+        body.documents,
+        body.frameMarks,
+        body.inlineMarks
+      );
+      const fileName = `Tong-hop-${body.documents.length}-tai-lieu.docx`;
+      res.setHeader(
+        "Content-Type",
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+      );
+      res.setHeader(
+        "Content-Disposition",
+        `attachment; filename="${fileName}"; filename*=UTF-8''${encodeURIComponent(fileName)}`
+      );
+      res.setHeader("Content-Length", String(buffer.length));
+      res.send(buffer);
+    } catch {
+      res.status(500).json({ error: "Kh\xF4ng th\u1EC3 g\u1ED9p c\xE1c t\xE0i li\u1EC7u sang Word." });
     }
-    const buffer = await buildDocxBuffer(
-      {
-        id: body.document.id ?? "doc-export",
-        fileName: body.document.fileName,
-        extension: body.document.extension,
-        wordCount: body.document.wordCount,
-        blocks: body.document.blocks
-      },
-      Array.isArray(body.frameMarks) ? body.frameMarks : [],
-      Array.isArray(body.inlineMarks) ? body.inlineMarks : []
-    );
-    const baseName = body.document.fileName.replace(/\.[^.]+$/, "") || "tai-lieu";
-    const safeAscii = baseName.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-zA-Z0-9_-]+/g, "-").replace(/^-+|-+$/g, "") || "tai-lieu";
-    const utf8FileName = encodeURIComponent(`${baseName}.docx`);
-    res.setHeader(
-      "Content-Type",
-      "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-    );
-    res.setHeader(
-      "Content-Disposition",
-      `attachment; filename="${safeAscii}.docx"; filename*=UTF-8''${utf8FileName}`
-    );
-    res.setHeader("Content-Length", String(buffer.length));
-    res.send(buffer);
-  } catch (err) {
-    const message = err instanceof Error ? err.message : "L\u1ED7i kh\xF4ng x\xE1c \u0111\u1ECBnh khi xu\u1EA5t file Word.";
-    res.status(500).json({ error: `Kh\xF4ng th\u1EC3 chuy\u1EC3n sang Word: ${message}` });
   }
-});
-app.post("/api/documents/export-docx-merged", async (req, res) => {
-  try {
-    const body = req.body;
-    if (!Array.isArray(body?.documents) || body.documents.length === 0) {
-      res.status(400).json({ error: "C\u1EA7n \xEDt nh\u1EA5t m\u1ED9t t\xE0i li\u1EC7u \u0111\u1EC3 g\u1ED9p sang Word." });
-      return;
-    }
-    const buffer = await buildMergedDocxBuffer(
-      body.documents,
-      Array.isArray(body.frameMarks) ? body.frameMarks : [],
-      Array.isArray(body.inlineMarks) ? body.inlineMarks : []
-    );
-    const fileName = `Tong-hop-${body.documents.length}-tai-lieu.docx`;
-    res.setHeader(
-      "Content-Type",
-      "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-    );
-    res.setHeader(
-      "Content-Disposition",
-      `attachment; filename="${fileName}"; filename*=UTF-8''${encodeURIComponent(fileName)}`
-    );
-    res.setHeader("Content-Length", String(buffer.length));
-    res.send(buffer);
-  } catch (err) {
-    const message = err instanceof Error ? err.message : "L\u1ED7i kh\xF4ng x\xE1c \u0111\u1ECBnh khi g\u1ED9p file Word.";
-    res.status(500).json({ error: `Kh\xF4ng th\u1EC3 g\u1ED9p sang Word: ${message}` });
-  }
-});
+);
 app.get("/api/ai/providers", (_req, res) => {
   res.json({ providers: listAIProviders() });
 });
@@ -2559,78 +3159,79 @@ app.get("/api/ai/status", (_req, res) => {
     providers
   });
 });
-function parseAiRequestBody(raw) {
-  const body = raw;
-  if (!body?.action || !body?.document?.fileName || !Array.isArray(body?.document?.blocks)) {
-    return null;
-  }
-  const groundingMode = body.groundingMode === "with-web-sources" ? "with-web-sources" : "internal-only";
+function toAiRequest(raw) {
+  const groundingMode = raw.groundingMode === "with-web-sources" ? "with-web-sources" : "internal-only";
   return {
-    provider: typeof body.provider === "string" ? body.provider : "gemini-3.8-flash",
+    provider: typeof raw.provider === "string" ? raw.provider : "gemini-3.8-flash",
     groundingMode,
-    action: body.action,
-    question: typeof body.question === "string" ? body.question : void 0,
-    selectedText: typeof body.selectedText === "string" ? body.selectedText : void 0,
-    history: Array.isArray(body.history) ? body.history : void 0,
-    document: body.document,
-    documents: Array.isArray(body.documents) ? body.documents : void 0
+    action: raw.action,
+    question: typeof raw.question === "string" ? raw.question : void 0,
+    selectedText: typeof raw.selectedText === "string" ? raw.selectedText : void 0,
+    history: Array.isArray(raw.history) ? raw.history : void 0,
+    document: raw.document,
+    documents: Array.isArray(raw.documents) ? raw.documents : void 0
   };
 }
-app.post("/api/ai/analyze", async (req, res) => {
-  try {
-    const parsed = parseAiRequestBody(req.body);
-    if (!parsed) {
-      res.status(400).json({ error: "Thi\u1EBFu th\xF4ng tin t\xE0i li\u1EC7u c\u1EA7n ph\xE2n t\xEDch." });
-      return;
+app.post(
+  "/api/ai/analyze",
+  aiLimiter,
+  largeJson,
+  validateBody(aiAnalyzeSchema),
+  async (req, res) => {
+    try {
+      const result = await analyzeWithAI(
+        toAiRequest(req.body)
+      );
+      res.json(result);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : "L\u1ED7i kh\xF4ng x\xE1c \u0111\u1ECBnh khi g\u1ECDi AI.";
+      res.status(400).json({ error: message });
     }
-    const result = await analyzeWithAI(parsed);
-    res.json(result);
-  } catch (err) {
-    const message = err instanceof Error ? err.message : "L\u1ED7i kh\xF4ng x\xE1c \u0111\u1ECBnh khi g\u1ECDi AI.";
-    res.status(400).json({ error: message });
   }
-});
-app.post("/api/ai/analyze-stream", async (req, res) => {
-  const parsed = parseAiRequestBody(req.body);
-  if (!parsed) {
-    res.status(400).json({ error: "Thi\u1EBFu th\xF4ng tin t\xE0i li\u1EC7u c\u1EA7n ph\xE2n t\xEDch." });
-    return;
-  }
-  res.setHeader("Content-Type", "text/event-stream; charset=utf-8");
-  res.setHeader("Cache-Control", "no-cache, no-transform");
-  res.setHeader("Connection", "keep-alive");
-  res.setHeader("X-Accel-Buffering", "no");
-  res.flushHeaders();
-  let closed = false;
-  req.on("close", () => {
-    closed = true;
-  });
-  const sendEvent = (event, data) => {
-    if (closed) return;
-    res.write(`event: ${event}
+);
+app.post(
+  "/api/ai/analyze-stream",
+  aiLimiter,
+  largeJson,
+  validateBody(aiAnalyzeSchema),
+  async (req, res) => {
+    const parsed = toAiRequest(req.body);
+    res.setHeader("Content-Type", "text/event-stream; charset=utf-8");
+    res.setHeader("Cache-Control", "no-cache, no-transform");
+    res.setHeader("Connection", "keep-alive");
+    res.setHeader("X-Accel-Buffering", "no");
+    res.flushHeaders();
+    let closed = false;
+    req.on("close", () => {
+      closed = true;
+    });
+    const sendEvent = (event, data) => {
+      if (closed) return;
+      res.write(`event: ${event}
 data: ${JSON.stringify(data)}
 
 `);
-  };
-  try {
-    const result = await analyzeWithAIStream(parsed, (chunk) => {
-      sendEvent("delta", { text: chunk });
-    });
-    sendEvent("done", result);
-  } catch (err) {
-    const message = err instanceof Error ? err.message : "L\u1ED7i kh\xF4ng x\xE1c \u0111\u1ECBnh khi g\u1ECDi AI.";
-    sendEvent("error", { error: message });
-  } finally {
-    if (!closed) res.end();
+    };
+    try {
+      const result = await analyzeWithAIStream(parsed, (chunk) => {
+        sendEvent("delta", { text: chunk });
+      });
+      sendEvent("done", result);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : "L\u1ED7i kh\xF4ng x\xE1c \u0111\u1ECBnh khi g\u1ECDi AI.";
+      sendEvent("error", { error: message });
+    } finally {
+      if (!closed) res.end();
+    }
   }
-});
+);
 if (!process.env.VERCEL) {
-  app.listen(PORT, () => {
-    console.log(`[DocLens Server] Running at http://localhost:${PORT}`);
+  app.listen(PORT, "127.0.0.1", () => {
+    console.log(`[Home API Server] Running locally at http://127.0.0.1:${PORT}`);
   });
 }
 var index_default = app;
 export {
-  DEFAULT_CORPUS_DIR,
-  index_default as default
+  index_default as default,
+  getLocalCorpusDir
 };

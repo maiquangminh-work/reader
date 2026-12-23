@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   Bookmark,
+  CheckSquare,
   Columns2,
   Eye,
   FileDown,
@@ -46,6 +47,7 @@ interface ReadingCanvasProps {
   isAiDrawerOpen: boolean;
   onToggleAiDrawer: () => void;
   onAskAiAboutSelection: (text: string) => void;
+  onCreateTaskFromSelection?: (text: string) => void;
 
   openDocs: ParsedDocument[];
   activeDoc: ParsedDocument | null;
@@ -237,6 +239,7 @@ export function ReadingCanvas({
   isAiDrawerOpen,
   onToggleAiDrawer,
   onAskAiAboutSelection,
+  onCreateTaskFromSelection,
   openDocs,
   activeDoc,
   isParsingDoc,
@@ -983,6 +986,25 @@ export function ReadingCanvas({
           >
             <Sparkles size={13} /> Hỏi AI
           </button>
+
+          {onCreateTaskFromSelection && (
+            <>
+              <div className="minibar-sep" />
+              <button
+                type="button"
+                className="minibar-btn"
+                onClick={() => {
+                  const selected = miniBar.selectedText;
+                  window.getSelection()?.removeAllRanges();
+                  setMiniBar(null);
+                  onCreateTaskFromSelection(selected);
+                }}
+                title="Tạo việc cần làm từ đoạn trích này"
+              >
+                <CheckSquare size={13} /> Tạo việc
+              </button>
+            </>
+          )}
         </div>
       )}
 

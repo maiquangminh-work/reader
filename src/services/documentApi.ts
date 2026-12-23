@@ -1,3 +1,4 @@
+import { getAccessToken } from '../shared/auth/supabaseClient.ts';
 import type {
   AIActionType,
   AIChatHistoryItem,
@@ -11,6 +12,15 @@ import type {
   InlineTextMark,
   ParsedDocument,
 } from '../types/document.ts';
+
+async function authHeaders(extra?: Record<string, string>): Promise<Record<string, string>> {
+  const headers: Record<string, string> = { ...(extra ?? {}) };
+  const token = await getAccessToken();
+  if (token) {
+    headers.Authorization = `Bearer ${token}`;
+  }
+  return headers;
+}
 
 export interface LibraryTreeResponse {
   rootPath: string;
@@ -37,7 +47,9 @@ async function parseJsonSafe<T>(
 
 export async function fetchLibraryTree(dir?: string): Promise<LibraryTreeResponse> {
   const query = dir ? `?dir=${encodeURIComponent(dir)}` : '';
-  const res = await fetch(`/api/library/tree${query}`);
+  const res = await fetch(`/api/library/tree${query}`, {
+    headers: await authHeaders(),
+  });
   const data = await parseJsonSafe<LibraryTreeResponse>(
     res,
     'Không thể tải danh mục thư mục tài liệu.'
@@ -51,7 +63,7 @@ export async function fetchLibraryTree(dir?: string): Promise<LibraryTreeRespons
 export async function openLocalDocument(filePath: string): Promise<ParsedDocument> {
   const res = await fetch('/api/documents/open-local', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: await authHeaders({ 'Content-Type': 'application/json' }),
     body: JSON.stringify({ filePath }),
   });
   const data = await parseJsonSafe<{ document?: ParsedDocument }>(
@@ -78,6 +90,7 @@ export async function uploadDocuments(
   const query = options?.forceVisionOcr ? '?ocr=true' : '';
   const res = await fetch(`/api/documents/upload${query}`, {
     method: 'POST',
+    headers: await authHeaders(),
     body: formData,
   });
   const data = await parseJsonSafe<{
@@ -111,7 +124,7 @@ export async function exportDocumentToWord(
 ): Promise<void> {
   const res = await fetch('/api/documents/export-docx', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: await authHeaders({ 'Content-Type': 'application/json' }),
     body: JSON.stringify({
       document: {
         id: doc.id,
@@ -146,7 +159,7 @@ export async function exportMergedDocumentsToWord(
   const docIds = new Set(docs.map((d) => d.id));
   const res = await fetch('/api/documents/export-docx-merged', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: await authHeaders({ 'Content-Type': 'application/json' }),
     body: JSON.stringify({
       documents: docs.map((d) => ({
         id: d.id,
@@ -173,7 +186,9 @@ export async function exportMergedDocumentsToWord(
 }
 
 export async function fetchAIProviders(): Promise<AIProviderStatus[]> {
-  const res = await fetch('/api/ai/providers');
+  const res = await fetch('/api/ai/providers', {
+    headers: await authHeaders(),
+  });
   const data = await parseJsonSafe<{ providers?: AIProviderStatus[] }>(
     res,
     'Không thể tải danh sách model AI.'
@@ -190,7 +205,9 @@ export interface AIStatusResponse {
 }
 
 export async function fetchAIStatus(): Promise<AIStatusResponse> {
-  const res = await fetch('/api/ai/status');
+  const res = await fetch('/api/ai/status', {
+    headers: await authHeaders(),
+  });
   const data = await parseJsonSafe<AIStatusResponse>(
     res,
     'Không thể kiểm tra trạng thái model AI.'
@@ -233,7 +250,7 @@ export async function analyzeDocumentWithAI(
 ): Promise<AIAnalyzeApiResponse> {
   const res = await fetch('/api/ai/analyze', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: await authHeaders({ 'Content-Type': 'application/json' }),
     body: JSON.stringify(payload),
   });
   const data = await parseJsonSafe<AIAnalyzeApiResponse>(
@@ -257,7 +274,7 @@ export async function streamAnalyzeDocumentWithAI(
 ): Promise<void> {
   const res = await fetch('/api/ai/analyze-stream', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: await authHeaders({ 'Content-Type': 'application/json' }),
     body: JSON.stringify(payload),
     signal,
   });

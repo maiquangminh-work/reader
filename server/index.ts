@@ -1,5 +1,6 @@
 import express from 'express';
 import cors from 'cors';
+import helmet from 'helmet';
 import multer from 'multer';
 import fs from 'node:fs/promises';
 import os from 'node:os';
@@ -23,14 +24,27 @@ import {
   type AIAnalyzeRequest,
   type AIGroundingMode,
 } from './ai/aiService.ts';
+import { isProductionCloud, requireAllowedUser } from './middleware/auth.ts';
+import { aiLimiter, apiLimiter, uploadLimiter } from './middleware/rateLimit.ts';
+import { validateUploadedFileMagicBytes } from './middleware/uploadSecurity.ts';
+import {
+  aiAnalyzeSchema,
+  exportDocxSchema,
+  exportMergedDocxSchema,
+  openLocalSchema,
+  validateBody,
+} from './middleware/validate.ts';
 
 reloadLocalEnv();
 
 const app = express();
 const PORT = Number(process.env.PORT) || 3001;
 
-export const DEFAULT_CORPUS_DIR =
-  'C:\\Users\\MinhMQ\\Downloads\\[PNT MATERIAL]CTKTM BCTC cap nhat lan 3 ban hanh';
+// Never hardcode personal filesystem paths; opt-in via LOCAL_CORPUS_DIR in local dev only
+export function getLocalCorpusDir(): string {
+  if (isProductionCloud()) return '';
+  return (process.env.LOCAL_CORPUS_DIR ?? '').trim();
+}
 
 const SUPPORTED_EXTENSIONS = new Set([
   '.doc',
@@ -46,13 +60,57 @@ const SUPPORTED_EXTENSIONS = new Set([
   '.txt',
   '.md',
   '.rtf',
-  '.html',
-  '.htm',
   '.json',
 ]);
 
-app.use(cors());
-app.use(express.json({ limit: '15mb' }));
+app.disable('x-powered-by');
+app.set('trust proxy', 1);
+
+app.use(
+  helmet({
+    contentSecurityPolicy: false,
+    crossOriginResourcePolicy: { policy: 'same-origin' },
+  })
+);
+
+function getAllowedOrigins(): Set<string> {
+  const configured = (process.env.ALLOWED_ORIGINS ?? '').trim();
+  const origins = configured
+    ? configured
+        .split(',')
+        .map((o) => o.trim().replace(/\/+$/, ''))
+        .filter(Boolean)
+    : [];
+
+  if (!isProductionCloud()) {
+    origins.push('http://localhost:5173', 'http://127.0.0.1:5173');
+  }
+  return new Set(origins);
+}
+
+app.use(
+  cors({
+    origin: (origin, callback) => {
+      // Allow same-origin / non-browser requests with no Origin header
+      if (!origin) {
+        callback(null, true);
+        return;
+      }
+      const allowed = getAllowedOrigins();
+      const normalized = origin.replace(/\/+$/, '');
+      if (allowed.has(normalized)) {
+        callback(null, true);
+        return;
+      }
+      callback(null, false);
+    },
+    credentials: true,
+  })
+);
+
+const smallJson = express.json({ limit: '2mb' });
+const largeJson = express.json({ limit: '10mb' });
+app.use(smallJson);
 
 const uploadDir = path.join(os.tmpdir(), 'doclens-uploads');
 const storage = multer.diskStorage({
@@ -62,15 +120,22 @@ const storage = multer.diskStorage({
   },
   filename: (_req, file, cb) => {
     const safeSuffix = `${Date.now()}-${Math.round(Math.random() * 1e6)}`;
-    const ext = path.extname(file.originalname);
+    const ext = path.extname(file.originalname).toLowerCase();
     cb(null, `upload-${safeSuffix}${ext}`);
   },
 });
 
 const upload = multer({
   storage,
-  limits: { fileSize: 50 * 1024 * 1024 }, // 50 MB max per file
+  limits: { fileSize: 50 * 1024 * 1024 },
 });
+
+function isPathWithinDirectory(targetPath: string, rootDir: string): boolean {
+  const resolvedRoot = path.resolve(rootDir);
+  const resolvedTarget = path.resolve(targetPath);
+  const rel = path.relative(resolvedRoot, resolvedTarget);
+  return rel !== '' && !rel.startsWith('..') && !path.isAbsolute(rel);
+}
 
 async function scanDirectoryTree(dirPath: string): Promise<{
   node: FolderTreeNode | null;
@@ -81,7 +146,6 @@ async function scanDirectoryTree(dirPath: string): Promise<{
   const children: FolderTreeNode[] = [];
   let totalFiles = 0;
 
-  // Sort directories first, then natural alphabetical order
   entries.sort((a, b) => {
     if (a.isDirectory() !== b.isDirectory()) {
       return a.isDirectory() ? -1 : 1;
@@ -90,7 +154,6 @@ async function scanDirectoryTree(dirPath: string): Promise<{
   });
 
   for (const entry of entries) {
-    // Skip Office temporary lock files (~$...) and .tmp files
     if (entry.name.startsWith('~') || entry.name.startsWith('.')) {
       continue;
     }
@@ -130,16 +193,19 @@ async function scanDirectoryTree(dirPath: string): Promise<{
   };
 }
 
+// Minimal public healthcheck — never expose local filesystem paths or internal config
 app.get('/api/health', (_req, res) => {
-  res.json({
-    ok: true,
-    defaultCorpusDir: DEFAULT_CORPUS_DIR,
-    supportedExtensions: Array.from(SUPPORTED_EXTENSIONS),
-  });
+  res.json({ ok: true });
 });
 
+// Require rate limiting + authenticated allowlisted user on all functional APIs
+app.use('/api/library', apiLimiter, requireAllowedUser);
+app.use('/api/documents', apiLimiter, requireAllowedUser);
+app.use('/api/ai', apiLimiter, requireAllowedUser);
+
 app.get('/api/library/tree', async (req, res) => {
-  if (process.env.VERCEL) {
+  const allowedRoot = getLocalCorpusDir();
+  if (isProductionCloud() || !allowedRoot) {
     res.json({
       rootPath: '',
       totalFiles: 0,
@@ -151,26 +217,37 @@ app.get('/api/library/tree', async (req, res) => {
 
   const explicitDir =
     typeof req.query.dir === 'string' ? req.query.dir.trim() : '';
-  const isDefaultLookup = !explicitDir || explicitDir === DEFAULT_CORPUS_DIR;
-  const requestedRoot = explicitDir || DEFAULT_CORPUS_DIR;
+  const requestedRoot = explicitDir || allowedRoot;
 
   try {
-    const resolvedRoot = path.resolve(requestedRoot);
-    const stat = await fs.stat(resolvedRoot);
+    const resolvedAllowed = path.resolve(allowedRoot);
+    const resolvedRequested = path.resolve(requestedRoot);
+
+    if (
+      resolvedRequested !== resolvedAllowed &&
+      !isPathWithinDirectory(resolvedRequested, resolvedAllowed)
+    ) {
+      res.status(403).json({
+        error: 'Chỉ được phép duyệt thư mục nằm trong phạm vi LOCAL_CORPUS_DIR đã cấu hình.',
+      });
+      return;
+    }
+
+    const stat = await fs.stat(resolvedRequested);
     if (!stat.isDirectory()) {
       res.status(400).json({ error: 'Đường dẫn không phải là thư mục hợp lệ.' });
       return;
     }
 
-    const scanned = await scanDirectoryTree(resolvedRoot);
+    const scanned = await scanDirectoryTree(resolvedRequested);
     res.json({
-      rootPath: resolvedRoot,
+      rootPath: resolvedRequested,
       totalFiles: scanned.count,
       tree: scanned.node,
     });
   } catch (err) {
     const code = (err as NodeJS.ErrnoException)?.code;
-    if (isDefaultLookup && code === 'ENOENT') {
+    if (code === 'ENOENT') {
       res.json({
         rootPath: '',
         totalFiles: 0,
@@ -178,175 +255,198 @@ app.get('/api/library/tree', async (req, res) => {
       });
       return;
     }
-    const message = err instanceof Error ? err.message : 'Không thể đọc thư mục.';
     res.status(404).json({
-      error: `Không tìm thấy hoặc không thể truy cập thư mục: ${message}`,
+      error: 'Không tìm thấy hoặc không thể truy cập thư mục.',
     });
   }
 });
 
-app.post('/api/documents/open-local', async (req, res) => {
-  try {
-    const { filePath } = req.body as { filePath?: string };
-    if (!filePath || typeof filePath !== 'string') {
-      res.status(400).json({ error: 'Thiếu đường dẫn file cần mở.' });
-      return;
-    }
-
-    const resolved = path.resolve(filePath);
-    const ext = path.extname(resolved).toLowerCase();
-    if (!SUPPORTED_EXTENSIONS.has(ext)) {
-      res.status(400).json({
-        error: `Định dạng ${ext || '(không rõ)'} chưa được hỗ trợ.`,
+app.post(
+  '/api/documents/open-local',
+  validateBody(openLocalSchema),
+  async (req, res) => {
+    const allowedRoot = getLocalCorpusDir();
+    if (isProductionCloud() || !allowedRoot) {
+      res.status(403).json({
+        error: 'Tính năng đọc file cục bộ bị tắt trên môi trường cloud.',
       });
       return;
     }
 
-    const parsed = await parseDocumentFromPath(resolved);
-    res.json({ document: parsed });
-  } catch (err) {
-    const message = err instanceof Error ? err.message : 'Lỗi không xác định khi giải mã tài liệu.';
-    res.status(500).json({
-      error: `Không thể đọc nội dung tài liệu: ${message}`,
-    });
-  }
-});
-
-app.post('/api/documents/upload', upload.array('files', 30), async (req, res) => {
-  const uploadedFiles = (req.files as Express.Multer.File[]) ?? [];
-  if (uploadedFiles.length === 0) {
-    res.status(400).json({ error: 'Chưa có file nào được tải lên.' });
-    return;
-  }
-
-  const results = [];
-  const errors: Array<{ fileName: string; message: string }> = [];
-
-  const forceVisionOcr =
-    req.query.ocr === 'true' ||
-    (req.body as { ocr?: string } | undefined)?.ocr === 'true';
-
-  for (const file of uploadedFiles) {
-    // Decode UTF-8 original filename safely (Multer latin1 quirk)
-    let originalName = file.originalname;
     try {
-      const decoded = Buffer.from(file.originalname, 'latin1').toString('utf8');
-      if (!decoded.includes('\uFFFD')) {
-        originalName = decoded;
+      const { filePath } = req.body as { filePath: string };
+      const resolved = path.resolve(filePath);
+      if (!isPathWithinDirectory(resolved, allowedRoot)) {
+        res.status(403).json({
+          error: 'Đường dẫn file nằm ngoài thư mục LOCAL_CORPUS_DIR được phép.',
+        });
+        return;
       }
+
+      const ext = path.extname(resolved).toLowerCase();
+      if (!SUPPORTED_EXTENSIONS.has(ext)) {
+        res.status(400).json({
+          error: `Định dạng ${ext || '(không rõ)'} chưa được hỗ trợ.`,
+        });
+        return;
+      }
+
+      const parsed = await parseDocumentFromPath(resolved);
+      res.json({ document: parsed });
     } catch {
-      // Keep as-is
+      res.status(500).json({
+        error: 'Không thể đọc nội dung tài liệu cục bộ.',
+      });
+    }
+  }
+);
+
+app.post(
+  '/api/documents/upload',
+  uploadLimiter,
+  upload.array('files', 30),
+  async (req, res) => {
+    const uploadedFiles = (req.files as Express.Multer.File[]) ?? [];
+    if (uploadedFiles.length === 0) {
+      res.status(400).json({ error: 'Chưa có file nào được tải lên.' });
+      return;
     }
 
+    const results = [];
+    const errors: Array<{ fileName: string; message: string }> = [];
+
+    const forceVisionOcr =
+      req.query.ocr === 'true' ||
+      (req.body as { ocr?: string } | undefined)?.ocr === 'true';
+
+    for (const file of uploadedFiles) {
+      let originalName = path.basename(file.originalname);
+      try {
+        const decoded = Buffer.from(originalName, 'latin1').toString('utf8');
+        if (!decoded.includes('\uFFFD')) {
+          originalName = path.basename(decoded);
+        }
+      } catch {
+        // Keep sanitized basename
+      }
+
+      const ext = path.extname(originalName).toLowerCase();
+
+      try {
+        if (!SUPPORTED_EXTENSIONS.has(ext)) {
+          throw new Error(`Định dạng ${ext || '(không rõ)'} chưa được hỗ trợ.`);
+        }
+        await validateUploadedFileMagicBytes(file.path, ext);
+        const doc = await parseDocumentFromPath(file.path, originalName, {
+          forceVisionOcr,
+        });
+        doc.filePath = undefined;
+        results.push(doc);
+      } catch (err) {
+        errors.push({
+          fileName: originalName,
+          message: err instanceof Error ? err.message : 'Lỗi giải mã file',
+        });
+      } finally {
+        await fs.unlink(file.path).catch(() => undefined);
+      }
+    }
+
+    res.json({ documents: results, errors });
+  }
+);
+
+app.post(
+  '/api/documents/export-docx',
+  largeJson,
+  validateBody(exportDocxSchema),
+  async (req, res) => {
     try {
-      const doc = await parseDocumentFromPath(file.path, originalName, {
-        forceVisionOcr,
-      });
-      // Omit temp path on client response
-      doc.filePath = undefined;
-      results.push(doc);
-    } catch (err) {
-      errors.push({
-        fileName: originalName,
-        message: err instanceof Error ? err.message : 'Lỗi giải mã file',
-      });
-    } finally {
-      await fs.unlink(file.path).catch(() => undefined);
+      const body = req.body as {
+        document: Pick<
+          ParsedDocument,
+          'id' | 'fileName' | 'extension' | 'wordCount' | 'blocks'
+        >;
+        frameMarks: BlockFrameMark[];
+        inlineMarks: InlineTextMark[];
+      };
+
+      const buffer = await buildDocxBuffer(
+        {
+          id: body.document.id ?? 'doc-export',
+          fileName: body.document.fileName,
+          extension: body.document.extension,
+          wordCount: body.document.wordCount,
+          blocks: body.document.blocks,
+        },
+        body.frameMarks,
+        body.inlineMarks
+      );
+
+      const baseName = body.document.fileName.replace(/\.[^.]+$/, '') || 'tai-lieu';
+      const safeAscii =
+        baseName
+          .normalize('NFD')
+          .replace(/[\u0300-\u036f]/g, '')
+          .replace(/[^a-zA-Z0-9_-]+/g, '-')
+          .replace(/^-+|-+$/g, '') || 'tai-lieu';
+      const utf8FileName = encodeURIComponent(`${baseName}.docx`);
+
+      res.setHeader(
+        'Content-Type',
+        'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+      );
+      res.setHeader(
+        'Content-Disposition',
+        `attachment; filename="${safeAscii}.docx"; filename*=UTF-8''${utf8FileName}`
+      );
+      res.setHeader('Content-Length', String(buffer.length));
+      res.send(buffer);
+    } catch {
+      res.status(500).json({ error: 'Không thể chuyển sang file Word.' });
     }
   }
+);
 
-  res.json({ documents: results, errors });
-});
+app.post(
+  '/api/documents/export-docx-merged',
+  largeJson,
+  validateBody(exportMergedDocxSchema),
+  async (req, res) => {
+    try {
+      const body = req.body as {
+        documents: Array<
+          Pick<
+            ParsedDocument,
+            'id' | 'fileName' | 'extension' | 'wordCount' | 'blocks'
+          >
+        >;
+        frameMarks: BlockFrameMark[];
+        inlineMarks: InlineTextMark[];
+      };
 
-app.post('/api/documents/export-docx', async (req, res) => {
-  try {
-    const body = req.body as {
-      document?: Pick<ParsedDocument, 'id' | 'fileName' | 'extension' | 'wordCount' | 'blocks'>;
-      frameMarks?: BlockFrameMark[];
-      inlineMarks?: InlineTextMark[];
-    };
+      const buffer = await buildMergedDocxBuffer(
+        body.documents,
+        body.frameMarks,
+        body.inlineMarks
+      );
 
-    if (!body?.document?.fileName || !Array.isArray(body.document.blocks)) {
-      res.status(400).json({ error: 'Thiếu dữ liệu tài liệu để chuyển sang Word.' });
-      return;
+      const fileName = `Tong-hop-${body.documents.length}-tai-lieu.docx`;
+      res.setHeader(
+        'Content-Type',
+        'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+      );
+      res.setHeader(
+        'Content-Disposition',
+        `attachment; filename="${fileName}"; filename*=UTF-8''${encodeURIComponent(fileName)}`
+      );
+      res.setHeader('Content-Length', String(buffer.length));
+      res.send(buffer);
+    } catch {
+      res.status(500).json({ error: 'Không thể gộp các tài liệu sang Word.' });
     }
-
-    const buffer = await buildDocxBuffer(
-      {
-        id: body.document.id ?? 'doc-export',
-        fileName: body.document.fileName,
-        extension: body.document.extension,
-        wordCount: body.document.wordCount,
-        blocks: body.document.blocks,
-      },
-      Array.isArray(body.frameMarks) ? body.frameMarks : [],
-      Array.isArray(body.inlineMarks) ? body.inlineMarks : []
-    );
-
-    const baseName = body.document.fileName.replace(/\.[^.]+$/, '') || 'tai-lieu';
-    const safeAscii =
-      baseName
-        .normalize('NFD')
-        .replace(/[\u0300-\u036f]/g, '')
-        .replace(/[^a-zA-Z0-9_-]+/g, '-')
-        .replace(/^-+|-+$/g, '') || 'tai-lieu';
-    const utf8FileName = encodeURIComponent(`${baseName}.docx`);
-
-    res.setHeader(
-      'Content-Type',
-      'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
-    );
-    res.setHeader(
-      'Content-Disposition',
-      `attachment; filename="${safeAscii}.docx"; filename*=UTF-8''${utf8FileName}`
-    );
-    res.setHeader('Content-Length', String(buffer.length));
-    res.send(buffer);
-  } catch (err) {
-    const message =
-      err instanceof Error ? err.message : 'Lỗi không xác định khi xuất file Word.';
-    res.status(500).json({ error: `Không thể chuyển sang Word: ${message}` });
   }
-});
-
-app.post('/api/documents/export-docx-merged', async (req, res) => {
-  try {
-    const body = req.body as {
-      documents?: Array<
-        Pick<ParsedDocument, 'id' | 'fileName' | 'extension' | 'wordCount' | 'blocks'>
-      >;
-      frameMarks?: BlockFrameMark[];
-      inlineMarks?: InlineTextMark[];
-    };
-
-    if (!Array.isArray(body?.documents) || body.documents.length === 0) {
-      res.status(400).json({ error: 'Cần ít nhất một tài liệu để gộp sang Word.' });
-      return;
-    }
-
-    const buffer = await buildMergedDocxBuffer(
-      body.documents,
-      Array.isArray(body.frameMarks) ? body.frameMarks : [],
-      Array.isArray(body.inlineMarks) ? body.inlineMarks : []
-    );
-
-    const fileName = `Tong-hop-${body.documents.length}-tai-lieu.docx`;
-    res.setHeader(
-      'Content-Type',
-      'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
-    );
-    res.setHeader(
-      'Content-Disposition',
-      `attachment; filename="${fileName}"; filename*=UTF-8''${encodeURIComponent(fileName)}`
-    );
-    res.setHeader('Content-Length', String(buffer.length));
-    res.send(buffer);
-  } catch (err) {
-    const message =
-      err instanceof Error ? err.message : 'Lỗi không xác định khi gộp file Word.';
-    res.status(500).json({ error: `Không thể gộp sang Word: ${message}` });
-  }
-});
+);
 
 app.get('/api/ai/providers', (_req, res) => {
   res.json({ providers: listAIProviders() });
@@ -360,91 +460,91 @@ app.get('/api/ai/status', (_req, res) => {
   });
 });
 
-function parseAiRequestBody(raw: unknown): AIAnalyzeRequest | null {
-  const body = raw as Partial<AIAnalyzeRequest>;
-  if (
-    !body?.action ||
-    !body?.document?.fileName ||
-    !Array.isArray(body?.document?.blocks)
-  ) {
-    return null;
-  }
-
+function toAiRequest(raw: Record<string, unknown>): AIAnalyzeRequest {
   const groundingMode: AIGroundingMode =
-    body.groundingMode === 'with-web-sources'
+    raw.groundingMode === 'with-web-sources'
       ? 'with-web-sources'
       : 'internal-only';
 
   return {
-    provider: typeof body.provider === 'string' ? body.provider : 'gemini-3.8-flash',
+    provider:
+      typeof raw.provider === 'string' ? raw.provider : 'gemini-3.8-flash',
     groundingMode,
-    action: body.action,
-    question: typeof body.question === 'string' ? body.question : undefined,
+    action: raw.action as AIAnalyzeRequest['action'],
+    question: typeof raw.question === 'string' ? raw.question : undefined,
     selectedText:
-      typeof body.selectedText === 'string' ? body.selectedText : undefined,
-    history: Array.isArray(body.history) ? body.history : undefined,
-    document: body.document,
-    documents: Array.isArray(body.documents) ? body.documents : undefined,
+      typeof raw.selectedText === 'string' ? raw.selectedText : undefined,
+    history: Array.isArray(raw.history)
+      ? (raw.history as AIAnalyzeRequest['history'])
+      : undefined,
+    document: raw.document as AIAnalyzeRequest['document'],
+    documents: Array.isArray(raw.documents)
+      ? (raw.documents as AIAnalyzeRequest['documents'])
+      : undefined,
   };
 }
 
-app.post('/api/ai/analyze', async (req, res) => {
-  try {
-    const parsed = parseAiRequestBody(req.body);
-    if (!parsed) {
-      res.status(400).json({ error: 'Thiếu thông tin tài liệu cần phân tích.' });
-      return;
+app.post(
+  '/api/ai/analyze',
+  aiLimiter,
+  largeJson,
+  validateBody(aiAnalyzeSchema),
+  async (req, res) => {
+    try {
+      const result = await analyzeWithAI(
+        toAiRequest(req.body as Record<string, unknown>)
+      );
+      res.json(result);
+    } catch (err) {
+      const message =
+        err instanceof Error ? err.message : 'Lỗi không xác định khi gọi AI.';
+      res.status(400).json({ error: message });
     }
-
-    const result = await analyzeWithAI(parsed);
-    res.json(result);
-  } catch (err) {
-    const message =
-      err instanceof Error ? err.message : 'Lỗi không xác định khi gọi AI.';
-    res.status(400).json({ error: message });
   }
-});
+);
 
-app.post('/api/ai/analyze-stream', async (req, res) => {
-  const parsed = parseAiRequestBody(req.body);
-  if (!parsed) {
-    res.status(400).json({ error: 'Thiếu thông tin tài liệu cần phân tích.' });
-    return;
-  }
+app.post(
+  '/api/ai/analyze-stream',
+  aiLimiter,
+  largeJson,
+  validateBody(aiAnalyzeSchema),
+  async (req, res) => {
+    const parsed = toAiRequest(req.body as Record<string, unknown>);
 
-  res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
-  res.setHeader('Cache-Control', 'no-cache, no-transform');
-  res.setHeader('Connection', 'keep-alive');
-  res.setHeader('X-Accel-Buffering', 'no');
-  res.flushHeaders();
+    res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-cache, no-transform');
+    res.setHeader('Connection', 'keep-alive');
+    res.setHeader('X-Accel-Buffering', 'no');
+    res.flushHeaders();
 
-  let closed = false;
-  req.on('close', () => {
-    closed = true;
-  });
-
-  const sendEvent = (event: string, data: unknown) => {
-    if (closed) return;
-    res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
-  };
-
-  try {
-    const result = await analyzeWithAIStream(parsed, (chunk) => {
-      sendEvent('delta', { text: chunk });
+    let closed = false;
+    req.on('close', () => {
+      closed = true;
     });
-    sendEvent('done', result);
-  } catch (err) {
-    const message =
-      err instanceof Error ? err.message : 'Lỗi không xác định khi gọi AI.';
-    sendEvent('error', { error: message });
-  } finally {
-    if (!closed) res.end();
+
+    const sendEvent = (event: string, data: unknown) => {
+      if (closed) return;
+      res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+    };
+
+    try {
+      const result = await analyzeWithAIStream(parsed, (chunk) => {
+        sendEvent('delta', { text: chunk });
+      });
+      sendEvent('done', result);
+    } catch (err) {
+      const message =
+        err instanceof Error ? err.message : 'Lỗi không xác định khi gọi AI.';
+      sendEvent('error', { error: message });
+    } finally {
+      if (!closed) res.end();
+    }
   }
-});
+);
 
 if (!process.env.VERCEL) {
-  app.listen(PORT, () => {
-    console.log(`[DocLens Server] Running at http://localhost:${PORT}`);
+  app.listen(PORT, '127.0.0.1', () => {
+    console.log(`[Home API Server] Running locally at http://127.0.0.1:${PORT}`);
   });
 }
 

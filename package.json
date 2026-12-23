@@ -13,10 +13,17 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@supabase/supabase-js": "^2.121.0",
     "cfb": "^1.2.2",
     "cors": "^2.8.5",
+    "date-fns": "^4.4.0",
+    "dexie": "^4.4.7",
     "docx": "^9.19.0",
     "express": "^5.1.0",
+    "express-rate-limit": "^8.7.6",
+    "file-type": "^22.4.0",
+    "helmet": "^9.0.0",
+    "jszip": "^3.10.2",
     "lucide-react": "^0.511.0",
     "mammoth": "^1.9.1",
     "marked": "^15.0.12",
@@ -24,8 +31,9 @@
     "pdf-parse": "^1.1.1",
     "react": "^19.1.0",
     "react-dom": "^19.1.0",
+    "react-router-dom": "^7.18.8",
     "word-extractor": "^1.0.4",
-    "xlsx": "^0.18.5",
+    "zod": "^4.6.7",
     "zustand": "^5.0.5"
   },
   "devDependencies": {
@@ -40,6 +48,7 @@
     "concurrently": "^9.1.2",
     "tsx": "^4.19.4",
     "typescript": "^5.8.3",
-    "vite": "^6.3.5"
+    "vite": "^6.3.5",
+    "vite-plugin-pwa": "^2.0.0"
   }
 }
