@@ -23,6 +23,11 @@ import type { VisibilityMode } from '../shared/config/appConfig.ts';
 import { useAudioWaveform } from '../shared/hooks/useAudioWaveform.ts';
 import { useAppStore } from '../shared/store/useAppStore.ts';
 import { triggerHaptic } from '../shared/utils/ambientAudio.ts';
+import {
+  ThinkingLoader,
+  ToolCallCard,
+  type AgentTraceRecord,
+} from '../features/ailab/AffectComponents.tsx';
 import { useAiLabStore } from '../features/ailab/useAiLabStore.ts';
 import {
   getLocalTodayKey,
@@ -56,6 +61,8 @@ interface VoiceTurn {
   action?: VoiceAction;
   appliedAction?: AppliedVoiceAction;
   feedback?: 'good' | 'fixed';
+  traces?: AgentTraceRecord[];
+  durationMs?: number;
 }
 
 function shiftEventTime(
@@ -142,6 +149,7 @@ export function VoiceOrb() {
   const [isRecording, setIsRecording] = useState(false);
   const [activeStream, setActiveStream] = useState<MediaStream | null>(null);
   const [isBusy, setIsBusy] = useState(false);
+  const [busyPhase, setBusyPhase] = useState<'transcribing' | 'thinking' | null>(null);
   const [ttsEnabled, setTtsEnabled] = useState(true);
   const [textInput, setTextInput] = useState('');
   const [turns, setTurns] = useState<VoiceTurn[]>([]);
@@ -207,8 +215,9 @@ export function VoiceOrb() {
 
   const executeAction = async (
     action: VoiceAction | undefined
-  ): Promise<AppliedVoiceAction | undefined> => {
-    if (!action) return undefined;
+  ): Promise<{ applied?: AppliedVoiceAction; trace?: AgentTraceRecord }> => {
+    if (!action) return {};
+    const started = performance.now();
     if (action.type === 'create_task') {
       const created = await useTasksStore.getState().addTask({
         title: action.title,
@@ -216,12 +225,33 @@ export function VoiceOrb() {
         priority: action.priority ?? 'medium',
         notes: action.notes,
       });
+      const durationMs = Math.round(performance.now() - started);
       return {
-        kind: 'task',
-        id: created.id,
-        title: created.title,
-        dueDate: created.dueDate,
-        visibility: created.visibility,
+        applied: {
+          kind: 'task',
+          id: created.id,
+          title: created.title,
+          dueDate: created.dueDate,
+          visibility: created.visibility,
+        },
+        trace: {
+          id: `tr-task-${Date.now()}`,
+          name: 'amore.create_task',
+          summary: `Đã tạo việc ${created.title}`,
+          status: 'success',
+          durationMs,
+          input: {
+            title: action.title,
+            dueDate: action.dueDate ?? getLocalTodayKey(),
+            priority: action.priority ?? 'medium',
+          },
+          output: {
+            id: created.id,
+            title: created.title,
+            dueDate: created.dueDate,
+            visibility: created.visibility,
+          },
+        },
       };
     }
     if (action.type === 'create_event') {
@@ -232,17 +262,41 @@ export function VoiceOrb() {
         endTime: action.endTime,
         description: action.notes,
       });
+      const durationMs = Math.round(performance.now() - started);
       return {
-        kind: 'event',
-        id: created.id,
-        title: created.title,
-        dateKey: created.dateKey,
-        startTime: created.startTime,
-        endTime: created.endTime,
-        visibility: created.visibility,
+        applied: {
+          kind: 'event',
+          id: created.id,
+          title: created.title,
+          dateKey: created.dateKey,
+          startTime: created.startTime,
+          endTime: created.endTime,
+          visibility: created.visibility,
+        },
+        trace: {
+          id: `tr-event-${Date.now()}`,
+          name: 'amore.create_event',
+          summary: `Đã tạo lịch ${created.title}`,
+          status: 'success',
+          durationMs,
+          input: {
+            title: action.title,
+            dateKey: action.dateKey,
+            startTime: action.startTime,
+            endTime: action.endTime,
+          },
+          output: {
+            id: created.id,
+            title: created.title,
+            dateKey: created.dateKey,
+            startTime: created.startTime,
+            endTime: created.endTime,
+            visibility: created.visibility,
+          },
+        },
       };
     }
-    return undefined;
+    return {};
   };
 
   const patchAppliedAction = (turnId: string, next: AppliedVoiceAction) => {
@@ -296,9 +350,17 @@ export function VoiceOrb() {
     patchAppliedAction(turn.id, { ...applied, ...next });
   };
 
-  const handleUserPrompt = async (rawText: string) => {
+  const handleUserPrompt = async (
+    rawText: string,
+    transcribeTrace?: AgentTraceRecord
+  ) => {
     const clean = rawText.trim();
-    if (!clean || !activeModel || isBusy) return;
+    if (isBusy && !transcribeTrace) return;
+    if (!clean || !activeModel) {
+      setIsBusy(false);
+      setBusyPhase(null);
+      return;
+    }
 
     const userTurn: VoiceTurn = {
       id: `vu-${Date.now()}`,
@@ -312,6 +374,10 @@ export function VoiceOrb() {
 
     setTurns((prev) => [...prev, userTurn]);
     setIsBusy(true);
+    setBusyPhase('thinking');
+
+    const traces: AgentTraceRecord[] = transcribeTrace ? [transcribeTrace] : [];
+    const inferStart = performance.now();
 
     try {
       const modelSamples = voiceSamples
@@ -336,7 +402,34 @@ export function VoiceOrb() {
         todayKey: getLocalTodayKey(),
       });
 
-      const appliedAction = await executeAction(res.action);
+      const inferDurationMs = Math.round(performance.now() - inferStart);
+      traces.push({
+        id: `tr-infer-${Date.now()}`,
+        name: 'model.infer',
+        summary: `${res.modelUsed} · ${res.intent}`,
+        status: 'success',
+        durationMs: inferDurationMs,
+        input: {
+          model: activeModel.name,
+          examplesCount: activeModel.examples.length,
+          voiceSamplesCount: modelSamples.length,
+        },
+        output: {
+          hasAction: Boolean(res.action),
+          replyChars: res.reply.length,
+        },
+      });
+
+      const { applied: appliedAction, trace: actionTrace } =
+        await executeAction(res.action);
+      if (actionTrace) {
+        traces.push(actionTrace);
+      }
+
+      const totalDurationMs = traces.reduce(
+        (acc, t) => acc + (t.durationMs ?? 0),
+        0
+      );
 
       setTurns((prev) => [
         ...prev,
@@ -347,6 +440,8 @@ export function VoiceOrb() {
           userPrompt: clean,
           action: res.action,
           appliedAction,
+          traces,
+          durationMs: totalDurationMs,
         },
       ]);
 
@@ -364,6 +459,7 @@ export function VoiceOrb() {
       ]);
     } finally {
       setIsBusy(false);
+      setBusyPhase(null);
     }
   };
 
@@ -410,14 +506,26 @@ export function VoiceOrb() {
         const blob = new Blob(chunksRef.current, { type: mimeType });
         if (blob.size < 400) return;
 
+        const sizeKB = Math.round((blob.size / 1024) * 10) / 10;
+        const transcribeStart = performance.now();
         setIsBusy(true);
+        setBusyPhase('transcribing');
         void transcribeAudio(blob)
           .then((res) => {
-            setIsBusy(false);
-            return handleUserPrompt(res.transcript);
+            const transcribeTrace: AgentTraceRecord = {
+              id: `tr-stt-${Date.now()}`,
+              name: 'voice.transcribe',
+              summary: `Nhận diện qua ${res.engine}`,
+              status: 'success',
+              durationMs: Math.round(performance.now() - transcribeStart),
+              input: { mimeType, sizeKB },
+              output: { engine: res.engine, transcript: res.transcript },
+            };
+            return handleUserPrompt(res.transcript, transcribeTrace);
           })
           .catch((err) => {
             setIsBusy(false);
+            setBusyPhase(null);
             setTurns((prev) => [
               ...prev,
               {
@@ -541,6 +649,24 @@ export function VoiceOrb() {
               ) : (
                 turns.map((turn) => (
                   <div key={turn.id} className={`voice-msg is-${turn.role}`}>
+                    {turn.role === 'assistant' && turn.traces && turn.traces.length > 0 && (
+                      <div className="ailab-turn-traces">
+                        {turn.durationMs !== undefined && (
+                          <div className="ailab-turn-meta">
+                            <ThinkingLoader
+                              done
+                              durationMs={turn.durationMs}
+                              phases={['Hoàn tất']}
+                              size="sm"
+                              variant="plain"
+                            />
+                          </div>
+                        )}
+                        {turn.traces.map((trace) => (
+                          <ToolCallCard key={trace.id} trace={trace} />
+                        ))}
+                      </div>
+                    )}
                     <div>{turn.text}</div>
 
                     {turn.appliedAction && (
@@ -694,8 +820,20 @@ export function VoiceOrb() {
                 ))
               )}
               {isBusy && (
-                <div className="voice-msg is-assistant" style={{ opacity: 0.72 }}>
-                  Đang lắng nghe và xử lý...
+                <div className="voice-msg is-assistant">
+                  <ThinkingLoader
+                    size="sm"
+                    variant="plain"
+                    phases={
+                      busyPhase === 'transcribing'
+                        ? ['Đang tách giọng nói...', 'Nhận diện tiếng Việt...']
+                        : [
+                            'Đọc tri thức model...',
+                            'Phân tích hành động...',
+                            'Soạn phản hồi...',
+                          ]
+                    }
+                  />
                 </div>
               )}
               <div ref={endRef} />
@@ -719,7 +857,9 @@ export function VoiceOrb() {
                     {isRecording
                       ? 'Đang ghi âm... bấm để gửi'
                       : isBusy
-                        ? 'Đang suy nghĩ...'
+                        ? busyPhase === 'transcribing'
+                          ? 'Đang nhận diện giọng nói...'
+                          : 'Đang suy nghĩ...'
                         : 'Sẵn sàng nghe lệnh'}
                   </span>
                 </div>

@@ -15,10 +15,29 @@ import {
   sendPersonalModelChat,
   transcribeAudio,
 } from '../../services/voiceApi.ts';
+import { useAudioWaveform } from '../../shared/hooks/useAudioWaveform.ts';
 import { getLocalTodayKey } from '../tasks/useTasksStore.ts';
+import {
+  ModelContextStrip,
+  ThinkingLoader,
+  ToolCallCard,
+  type AgentTraceRecord,
+  type AiLabTabKey,
+  type ModelReadinessStats,
+} from './AffectComponents.tsx';
 import { useAiLabStore } from './useAiLabStore.ts';
 
-type LabTab = 'models' | 'playground' | 'dataset';
+type LabTab = AiLabTabKey;
+
+interface PlaygroundTurn {
+  id: string;
+  role: 'user' | 'assistant' | 'error';
+  text: string;
+  userPrompt?: string;
+  feedback?: 'good' | 'fixed';
+  traces?: AgentTraceRecord[];
+  durationMs?: number;
+}
 
 const VOICE_LABELS = [
   'create_task',
@@ -59,28 +78,25 @@ export function AiLabPage() {
   const [exInput, setExInput] = useState('');
   const [exOutput, setExOutput] = useState('');
 
-  // Playground state
   const [playInput, setPlayInput] = useState('');
   const [playBusy, setPlayBusy] = useState(false);
-  const [playTurns, setPlayTurns] = useState<
-    Array<{
-      id: string;
-      role: 'user' | 'assistant' | 'error';
-      text: string;
-      userPrompt?: string;
-      feedback?: 'good' | 'fixed';
-    }>
-  >([]);
+  const [playTurns, setPlayTurns] = useState<PlaygroundTurn[]>([]);
   const [fixId, setFixId] = useState<string | null>(null);
   const [fixDraft, setFixDraft] = useState('');
+  const playEndRef = useRef<HTMLDivElement | null>(null);
 
-  // Voice dataset recording state
   const [isRecording, setIsRecording] = useState(false);
   const [isTranscribing, setIsTranscribing] = useState(false);
+  const [activeStream, setActiveStream] = useState<MediaStream | null>(null);
   const [sampleLabel, setSampleLabel] = useState('create_task');
+  const [labelFilter, setLabelFilter] = useState<string>('all');
   const [datasetError, setDatasetError] = useState<string | null>(null);
   const recorderRef = useRef<MediaRecorder | null>(null);
+  const streamRef = useRef<MediaStream | null>(null);
   const chunksRef = useRef<Blob[]>([]);
+  const mountedRef = useRef(true);
+
+  const waveBars = useAudioWaveform(activeStream, isRecording, 7);
 
   const activeModel =
     models.find((m) => m.id === activeModelId) ?? models[0] ?? null;
@@ -92,6 +108,60 @@ export function AiLabPage() {
         : [],
     [voiceSamples, activeModel]
   );
+
+  const labelCounts = useMemo(() => {
+    const counts: Record<string, number> = {};
+    for (const label of VOICE_LABELS) {
+      counts[label] = 0;
+    }
+    for (const sample of modelSamples) {
+      counts[sample.label] = (counts[sample.label] ?? 0) + 1;
+    }
+    return counts;
+  }, [modelSamples]);
+
+  const filteredSamples = useMemo(
+    () =>
+      labelFilter === 'all'
+        ? modelSamples
+        : modelSamples.filter((s) => s.label === labelFilter),
+    [modelSamples, labelFilter]
+  );
+
+  const readinessStats: ModelReadinessStats | null = useMemo(() => {
+    if (!activeModel) return null;
+    let manualCount = 0;
+    let goodCount = 0;
+    let fixedCount = 0;
+    for (const ex of activeModel.examples) {
+      if (ex.source === 'manual') manualCount += 1;
+      else if (ex.source === 'feedback-good') goodCount += 1;
+      else fixedCount += 1;
+    }
+    return {
+      modelName: activeModel.name,
+      promptChars: activeModel.systemPrompt.trim().length,
+      knowledgeChars: activeModel.knowledge.trim().length,
+      manualCount,
+      goodCount,
+      fixedCount,
+      voiceCount: modelSamples.length,
+    };
+  }, [activeModel, modelSamples.length]);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      streamRef.current?.getTracks().forEach((t) => t.stop());
+      streamRef.current = null;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (tab !== 'playground') return;
+    playEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+  }, [tab, playTurns.length, playBusy]);
 
   const handleCreateModel = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -124,6 +194,11 @@ export function AiLabPage() {
       { id: `pu-${Date.now()}`, role: 'user', text: clean },
     ]);
     setPlayBusy(true);
+    const started = performance.now();
+    const recentSamples = modelSamples.slice(-15).map((v) => ({
+      transcript: v.transcript,
+      label: v.label,
+    }));
     try {
       const res = await sendPersonalModelChat({
         message: clean,
@@ -139,14 +214,29 @@ export function AiLabPage() {
             input: ex.input,
             output: ex.output,
           })),
-          voiceSamples: modelSamples.slice(-15).map((v) => ({
-            transcript: v.transcript,
-            label: v.label,
-          })),
+          voiceSamples: recentSamples,
         },
         allowActions: false,
         todayKey: getLocalTodayKey(),
       });
+      const durationMs = Math.round(performance.now() - started);
+      const trace: AgentTraceRecord = {
+        id: `tr-play-${Date.now()}`,
+        name: 'model.playground',
+        summary: `${res.modelUsed} · ${res.intent}`,
+        status: 'success',
+        durationMs,
+        input: {
+          model: activeModel.name,
+          examplesCount: activeModel.examples.length,
+          voiceSamplesCount: recentSamples.length,
+        },
+        output: {
+          intent: res.intent,
+          modelUsed: res.modelUsed,
+          replyChars: res.reply.length,
+        },
+      };
       setPlayTurns((p) => [
         ...p,
         {
@@ -154,6 +244,8 @@ export function AiLabPage() {
           role: 'assistant',
           text: res.reply,
           userPrompt: clean,
+          traces: [trace],
+          durationMs,
         },
       ]);
     } catch (err) {
@@ -202,6 +294,12 @@ export function AiLabPage() {
     setDatasetError(null);
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      if (!mountedRef.current) {
+        stream.getTracks().forEach((t) => t.stop());
+        return;
+      }
+      streamRef.current = stream;
+      setActiveStream(stream);
       chunksRef.current = [];
       const rec = new MediaRecorder(stream);
       recorderRef.current = rec;
@@ -210,10 +308,14 @@ export function AiLabPage() {
       };
       rec.onstop = () => {
         stream.getTracks().forEach((t) => t.stop());
+        streamRef.current = null;
+        if (mountedRef.current) {
+          setActiveStream(null);
+        }
         const blob = new Blob(chunksRef.current, {
           type: rec.mimeType || 'audio/webm',
         });
-        if (blob.size > 400) {
+        if (blob.size > 400 && mountedRef.current) {
           void handleTranscribeAndSave(blob);
         }
       };
@@ -259,7 +361,7 @@ export function AiLabPage() {
                 <motion.span
                   layoutId="ailab-tab-pill"
                   className="sliding-pill"
-                  transition={{ duration: 0.18, ease: [0.2, 0, 0, 1] }}
+                  transition={{ duration: 0.18, ease: [0.23, 1, 0.32, 1] }}
                 />
               )}
               <span>{label}</span>
@@ -267,6 +369,10 @@ export function AiLabPage() {
             </button>
           ))}
         </div>
+
+        {readinessStats && (
+          <ModelContextStrip stats={readinessStats} onSelectTab={setTab} />
+        )}
 
         <div className="ailab-grid">
           <aside className="hub-card">
@@ -291,8 +397,7 @@ export function AiLabPage() {
             </div>
 
             <form
-              className="home-inline-form"
-              style={{ marginTop: 12 }}
+              className="home-inline-form ailab-model-form"
               onSubmit={(e) => void handleCreateModel(e)}
             >
               <input
@@ -359,15 +464,15 @@ export function AiLabPage() {
                   />
                 </div>
 
-                <h3 className="home-space-heading" style={{ marginBottom: 10 }}>
+                <h3 className="home-space-heading ailab-section-heading">
                   Ví dụ huấn luyện mẫu ({activeModel.examples.length})
                 </h3>
 
                 <form
                   onSubmit={(e) => void handleAddExample(e)}
-                  style={{ display: 'flex', flexDirection: 'column', gap: 8, marginBottom: 14 }}
+                  className="ailab-form-stack"
                 >
-                  <div className="ailab-field" style={{ marginBottom: 0 }}>
+                  <div className="ailab-field ailab-field-tight">
                     <input
                       type="text"
                       value={exInput}
@@ -375,7 +480,7 @@ export function AiLabPage() {
                       placeholder="Khi người dùng nói / hỏi..."
                     />
                   </div>
-                  <div className="ailab-field" style={{ marginBottom: 0 }}>
+                  <div className="ailab-field ailab-field-tight">
                     <textarea
                       rows={2}
                       value={exOutput}
@@ -412,10 +517,10 @@ export function AiLabPage() {
                           <Trash2 size={13} />
                         </button>
                       </div>
-                      <div style={{ fontSize: 13 }}>
+                      <div className="ailab-msg-text">
                         <strong>Hỏi:</strong> {ex.input}
                       </div>
-                      <div style={{ fontSize: 13, color: 'var(--ink-secondary)' }}>
+                      <div className="ailab-msg-muted">
                         <strong>Đáp:</strong> {ex.output}
                       </div>
                     </div>
@@ -445,6 +550,24 @@ export function AiLabPage() {
                   ) : (
                     playTurns.map((t) => (
                       <div key={t.id} className={`voice-msg is-${t.role}`}>
+                        {t.role === 'assistant' && t.traces && t.traces.length > 0 && (
+                          <div className="ailab-turn-traces">
+                            {t.durationMs !== undefined && (
+                              <div className="ailab-turn-meta">
+                                <ThinkingLoader
+                                  done
+                                  durationMs={t.durationMs}
+                                  phases={['Hoàn tất']}
+                                  size="sm"
+                                  variant="plain"
+                                />
+                              </div>
+                            )}
+                            {t.traces.map((trace) => (
+                              <ToolCallCard key={trace.id} trace={trace} />
+                            ))}
+                          </div>
+                        )}
                         <div>{t.text}</div>
                         {t.role === 'assistant' && t.userPrompt && (
                           <div className="voice-feedback-row">
@@ -492,11 +615,17 @@ export function AiLabPage() {
                               value={fixDraft}
                               onChange={(e) => setFixDraft(e.target.value)}
                             />
-                            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 6 }}>
+                            <div className="ailab-fix-actions">
                               <button
                                 type="button"
-                                className="hub-btn is-primary"
-                                style={{ padding: '4px 10px', fontSize: 11.5 }}
+                                className="voice-fb-btn"
+                                onClick={() => setFixId(null)}
+                              >
+                                Hủy
+                              </button>
+                              <button
+                                type="button"
+                                className="hub-btn is-primary ailab-fix-save"
                                 onClick={() => {
                                   if (!fixDraft.trim()) return;
                                   void addTrainingExample(
@@ -521,6 +650,20 @@ export function AiLabPage() {
                       </div>
                     ))
                   )}
+                  {playBusy && (
+                    <div className="voice-msg is-assistant">
+                      <ThinkingLoader
+                        size="sm"
+                        variant="plain"
+                        phases={[
+                          'Đối chiếu system prompt...',
+                          'Tra cứu ví dụ mẫu...',
+                          'Sinh phản hồi...',
+                        ]}
+                      />
+                    </div>
+                  )}
+                  <div ref={playEndRef} />
                 </div>
 
                 <form
@@ -551,10 +694,9 @@ export function AiLabPage() {
                   <h2>Thu âm &amp; gán nhãn mẫu giọng nói</h2>
                 </div>
 
-                <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center', marginBottom: 14 }}>
+                <div className="ailab-dataset-controls">
                   <select
-                    className="voice-model-select"
-                    style={{ maxWidth: 180 }}
+                    className="voice-model-select ailab-label-select"
                     value={sampleLabel}
                     onChange={(e) => setSampleLabel(e.target.value)}
                     aria-label="Nhãn ý định"
@@ -588,7 +730,7 @@ export function AiLabPage() {
                     <input
                       type="file"
                       accept="audio/*"
-                      style={{ display: 'none' }}
+                      className="ailab-file-input"
                       onChange={(e) => {
                         const f = e.target.files?.[0];
                         if (f) void handleTranscribeAndSave(f, f.name);
@@ -598,24 +740,73 @@ export function AiLabPage() {
                   </label>
                 </div>
 
+                {isRecording && (
+                  <div className="ailab-waveform-row" role="status" aria-live="polite">
+                    <div className="voice-waveform" aria-hidden="true">
+                      {waveBars.map((level, idx) => (
+                        <span
+                          key={idx}
+                          className="voice-wave-bar"
+                          style={{ transform: `scaleY(${level})` }}
+                        />
+                      ))}
+                    </div>
+                    <span>Đang thu mẫu giọng nói cho nhãn {sampleLabel}...</span>
+                  </div>
+                )}
+
                 {isTranscribing && (
-                  <p className="settings-note" style={{ marginBottom: 10 }}>
-                    Đang chuyển giọng nói sang văn bản tiếng Việt...
-                  </p>
+                  <div className="ailab-status-row">
+                    <ThinkingLoader
+                      size="sm"
+                      phases={[
+                        'Đang tải mẫu âm thanh...',
+                        'Chuyển giọng nói sang văn bản...',
+                      ]}
+                    />
+                  </div>
                 )}
                 {datasetError && (
-                  <p className="auth-error" style={{ marginBottom: 10 }}>
+                  <p className="auth-error ailab-status-note">
                     {datasetError}
                   </p>
                 )}
 
+                {modelSamples.length > 0 && (
+                  <div className="ailab-filter-row" role="group" aria-label="Lọc theo nhãn ý định">
+                    <button
+                      type="button"
+                      className={`ailab-filter-pill ${labelFilter === 'all' ? 'is-active' : ''}`}
+                      onClick={() => setLabelFilter('all')}
+                    >
+                      Tất cả ({modelSamples.length})
+                    </button>
+                    {VOICE_LABELS.map((l) => (
+                      <button
+                        key={l}
+                        type="button"
+                        className={`ailab-filter-pill ${labelFilter === l ? 'is-active' : ''}`}
+                        onClick={() => setLabelFilter(l)}
+                      >
+                        {l} ({labelCounts[l] ?? 0})
+                      </button>
+                    ))}
+                  </div>
+                )}
+
                 <div className="ailab-model-list">
-                  {modelSamples.length === 0 ? (
-                    <p className="settings-note" style={{ margin: 0 }}>
-                      Chưa có mẫu giọng nói nào cho model <strong>{activeModel.name}</strong>. Bấm ghi âm hoặc tải file audio để tạo dataset huấn luyện.
+                  {filteredSamples.length === 0 ? (
+                    <p className="settings-note ailab-empty-note">
+                      {modelSamples.length === 0 ? (
+                        <>
+                          Chưa có mẫu giọng nói nào cho model <strong>{activeModel.name}</strong>. Bấm ghi âm hoặc tải file audio để tạo dataset huấn luyện.
+                        </>
+                      ) : (
+                        <>Không có mẫu nào thuộc nhãn {labelFilter}.</>
+                      )}
                     </p>
                   ) : (
-                    modelSamples.map((s) => (
+                    filteredSamples.map((s) => (
                       <div key={s.id} className="ailab-sample-card">
                         <div className="ailab-example-head">
                           <select
@@ -633,7 +824,7 @@ export function AiLabPage() {
                               </option>
                             ))}
                           </select>
-                          <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                          <div className="ailab-sample-meta">
                             {s.engine && (
                               <span className="home-recent-meta">{s.engine}</span>
                             )}
