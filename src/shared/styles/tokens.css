@@ -60,6 +60,34 @@
   --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
   --ease-in-out: cubic-bezier(0.23, 1, 0.32, 1);
   --ease-drawer: cubic-bezier(0.23, 1, 0.32, 1);
+
+  --aui-font: var(--font-sans);
+  --aui-font-mono: var(--font-mono);
+  --aui-radius: var(--radius-md);
+  --aui-radius-sm: var(--radius-sm);
+  --aui-radius-lg: var(--radius-lg);
+  --aui-ink: var(--ink-primary);
+  --aui-muted: var(--ink-secondary);
+  --aui-placeholder: var(--ink-muted);
+  --aui-surface: var(--bg-surface);
+  --aui-subtle: var(--bg-tint);
+  --aui-overlay: var(--bg-surface);
+  --aui-border: var(--border-light);
+  --aui-border-strong: var(--border-medium);
+  --aui-primary: var(--rose-accent);
+  --aui-on-primary: var(--rose-ink-on-accent);
+  --aui-focus: var(--rose-accent);
+  --aui-danger: var(--danger-ink);
+  --aui-danger-soft: var(--danger-bg);
+  --aui-warning: var(--warn-ink);
+  --aui-warning-soft: var(--warn-bg);
+  --aui-success: var(--ok-ink);
+  --aui-success-soft: var(--ok-bg);
+  --aui-info: var(--web-accent);
+  --aui-info-soft: var(--web-soft);
+  --aui-shadow-card: var(--shadow-sm);
+  --aui-shadow-popover: var(--shadow-float);
+  --aui-ease: var(--ease-out);
 }
 
 [data-theme='dark'] {
