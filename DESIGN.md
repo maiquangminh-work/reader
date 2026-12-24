@@ -40,14 +40,20 @@ colors:
   semantic-ok-ink-light: "#1e7e34"
   semantic-ok-bg-dark: "#183225"
   semantic-ok-ink-dark: "#7ed7a8"
+  semantic-ok-bg-lawrence-dark: "#122E27"
+  semantic-ok-ink-lawrence-dark: "#7EE0C0"
   semantic-warn-bg-light: "#fff4e0"
   semantic-warn-ink-light: "#9a5b00"
   semantic-warn-bg-dark: "#362816"
   semantic-warn-ink-dark: "#f3c46b"
+  semantic-warn-bg-lawrence-dark: "#332713"
+  semantic-warn-ink-lawrence-dark: "#F5C975"
   semantic-danger-bg-light: "#ffebe9"
   semantic-danger-ink-light: "#9f1239"
   semantic-danger-bg-dark: "#3a1d24"
   semantic-danger-ink-dark: "#ffa3b5"
+  semantic-danger-bg-lawrence-dark: "#351D26"
+  semantic-danger-ink-lawrence-dark: "#FFA8BA"
   semantic-info-bg-light: "#eef6fa"
   semantic-info-ink-light: "#3d6f8a"
   semantic-info-bg-dark: "#1b2a33"
@@ -77,6 +83,12 @@ typography:
     fontWeight: 600
     lineHeight: 1.3
     letterSpacing: "0em"
+  button:
+    fontFamily: "-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Inter', Helvetica, Arial, sans-serif"
+    fontSize: "0.875rem"
+    fontWeight: 600
+    lineHeight: 1.25
+    letterSpacing: "0em"
   mono:
     fontFamily: "'JetBrains Mono', ui-monospace, SFMono-Regular, Consolas, monospace"
     fontSize: "0.71875rem"
@@ -100,25 +112,25 @@ components:
   button-primary:
     backgroundColor: "{colors.sophie-light-accent}"
     textColor: "{colors.sophie-light-on-accent}"
-    typography: "{typography.label}"
+    typography: "{typography.button}"
     rounded: "{rounded.md}"
     padding: "8px 14px"
   button-primary-dark:
     backgroundColor: "{colors.sophie-dark-accent}"
     textColor: "{colors.sophie-dark-on-accent}"
-    typography: "{typography.label}"
+    typography: "{typography.button}"
     rounded: "{rounded.md}"
     padding: "8px 14px"
   button-primary-lawrence:
     backgroundColor: "{colors.lawrence-light-accent}"
     textColor: "{colors.lawrence-light-on-accent}"
-    typography: "{typography.label}"
+    typography: "{typography.button}"
     rounded: "{rounded.md}"
     padding: "8px 14px"
   button-primary-lawrence-dark:
     backgroundColor: "{colors.lawrence-dark-accent}"
     textColor: "{colors.lawrence-dark-on-accent}"
-    typography: "{typography.label}"
+    typography: "{typography.button}"
     rounded: "{rounded.md}"
     padding: "8px 14px"
   card-surface:
@@ -132,16 +144,16 @@ components:
     rounded: "{rounded.card}"
     padding: "16px 18px"
   thinking-pill:
-    backgroundColor: "{colors.sophie-light-desk}"
+    backgroundColor: "{colors.sophie-light-surface}"
     textColor: "{colors.sophie-light-secondary}"
     typography: "{typography.label}"
     rounded: "{rounded.pill}"
-    padding: "4px 10px"
+    padding: "5px 10px"
   trace-card:
-    backgroundColor: "{colors.sophie-light-desk}"
+    backgroundColor: "{colors.sophie-light-surface}"
     textColor: "{colors.sophie-light-ink}"
     rounded: "{rounded.md}"
-    padding: "8px 10px"
+    padding: "6px 9px"
 ---
 
 # Design System: Amore
@@ -156,14 +168,14 @@ No glass clutter, no gradient headlines, and no decorative card halos appear in 
 
 Key characteristics of the system are listed below.
 
-- Dual-persona theming anchored on `data-profile` (`shared` maps to Sophie, `private` maps to Lawrence).
+- Dual-persona theming anchored on `data-profile` (`sophie` for storage `'shared'`, `lawrence` for storage `'private'`).
 - Native system sans-serif paired with JetBrains Mono strictly for timestamps, code, JSON traces, and tabular metrics.
 - Flat layered surfaces with subtle 1px hairlines on cards and soft offset shadows reserved for floating panels.
 - Restrained GPU-only motion using `cubic-bezier(0.23, 1, 0.32, 1)` with full `prefers-reduced-motion` support.
 
 ## Colors
 
-The palette splits into two persona tracks that share one neutral contrast architecture and identical semantic status tokens.
+The palette splits into two persona tracks that share one neutral contrast architecture, with tuned semantic status overrides for Lawrence dark mode.
 
 ### Sophie Primary (Shared)
 
@@ -179,7 +191,7 @@ The palette splits into two persona tracks that share one neutral contrast archi
 - **Sophie Light Desk** (`#fdf5f7`) forms the warm light canvas.
 - **Sophie Light Surface** (`#ffffff`) lifts cards cleanly above the blush desk.
 - **Sophie Light Ink** (`#311b24`) sets high-contrast primary text.
-- **Sophie Light Accent** (`#c85a7c`) provides accessible rose action fills with `#ffffff` on-accent ink.
+- **Sophie Light Accent** (`#c85a7c`) drives rose action fills with `#ffffff` on-accent ink (4.03:1 measured ratio, pre-existing token).
 
 ### Lawrence Primary (Private)
 
@@ -199,9 +211,9 @@ The palette splits into two persona tracks that share one neutral contrast archi
 
 ### Semantic & AffectUI Bridge
 
-- **Success** pairs `#1e7e34` on `#e7f6ec` in light mode and `#7ed7a8` on `#183225` in dark mode.
-- **Warning** pairs `#9a5b00` on `#fff4e0` in light mode and `#f3c46b` on `#362816` in dark mode.
-- **Danger** pairs `#9f1239` on `#ffebe9` in light mode and `#ffa3b5` on `#3a1d24` in dark mode.
+- **Success** pairs `#1e7e34` on `#e7f6ec` in light mode, `#7ed7a8` on `#183225` in Sophie dark mode, and `#7EE0C0` on `#122E27` in Lawrence dark mode.
+- **Warning** pairs `#9a5b00` on `#fff4e0` in light mode, `#f3c46b` on `#362816` in Sophie dark mode, and `#F5C975` on `#332713` in Lawrence dark mode.
+- **Danger** pairs `#9f1239` on `#ffebe9` in light mode, `#ffa3b5` on `#3a1d24` in Sophie dark mode, and `#FFA8BA` on `#351D26` in Lawrence dark mode.
 - **Info** pairs `#3d6f8a` on `#eef6fa` in light mode and `#7ab3d0` on `#1b2a33` in dark mode.
 
 **The Single Token Source Rule.** Every UI component and every AffectUI `--aui-*` variable reads from `src/shared/styles/tokens.css`. Never hardcode profile hex values inside feature stylesheets.

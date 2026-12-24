@@ -95,6 +95,7 @@ export function AiLabPage() {
   const streamRef = useRef<MediaStream | null>(null);
   const chunksRef = useRef<Blob[]>([]);
   const mountedRef = useRef(true);
+  const isStartingRecRef = useRef(false);
 
   const waveBars = useAudioWaveform(activeStream, isRecording, 7);
 
@@ -291,9 +292,13 @@ export function AiLabPage() {
       setIsRecording(false);
       return;
     }
+    if (isStartingRecRef.current) return;
+    isStartingRecRef.current = true;
+    let acquiredStream: MediaStream | null = null;
     setDatasetError(null);
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      acquiredStream = stream;
       if (!mountedRef.current) {
         stream.getTracks().forEach((t) => t.stop());
         return;
@@ -322,7 +327,15 @@ export function AiLabPage() {
       rec.start();
       setIsRecording(true);
     } catch {
-      setDatasetError('Không thể truy cập micro. Hãy cấp quyền ghi âm.');
+      acquiredStream?.getTracks().forEach((t) => t.stop());
+      streamRef.current = null;
+      if (mountedRef.current) {
+        setActiveStream(null);
+        setIsRecording(false);
+        setDatasetError('Không thể truy cập micro. Hãy cấp quyền ghi âm.');
+      }
+    } finally {
+      isStartingRecRef.current = false;
     }
   };
 
@@ -346,7 +359,7 @@ export function AiLabPage() {
             [
               ['models', 'Model của tôi', models.length],
               ['playground', 'Thử nghiệm & Dạy', activeModel?.examples.length ?? 0],
-              ['dataset', 'Dữ liệu giọng nói', voiceSamples.length],
+              ['dataset', 'Dữ liệu giọng nói', modelSamples.length],
             ] as Array<[LabTab, string, number]>
           ).map(([id, label, count]) => (
             <button
@@ -776,6 +789,7 @@ export function AiLabPage() {
                   <div className="ailab-filter-row" role="group" aria-label="Lọc theo nhãn ý định">
                     <button
                       type="button"
+                      aria-pressed={labelFilter === 'all'}
                       className={`ailab-filter-pill ${labelFilter === 'all' ? 'is-active' : ''}`}
                       onClick={() => setLabelFilter('all')}
                     >
@@ -785,6 +799,7 @@ export function AiLabPage() {
                       <button
                         key={l}
                         type="button"
+                        aria-pressed={labelFilter === l}
                         className={`ailab-filter-pill ${labelFilter === l ? 'is-active' : ''}`}
                         onClick={() => setLabelFilter(l)}
                       >

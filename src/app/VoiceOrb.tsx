@@ -206,7 +206,15 @@ export function VoiceOrb() {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
+      if (recorderRef.current) {
+        recorderRef.current.onstop = null;
+        if (recorderRef.current.state !== 'inactive') {
+          recorderRef.current.stop();
+        }
+        recorderRef.current = null;
+      }
       streamRef.current?.getTracks().forEach((t) => t.stop());
+      streamRef.current = null;
       if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
         window.speechSynthesis.cancel();
       }
@@ -468,8 +476,10 @@ export function VoiceOrb() {
     setIsRecording(false);
   };
 
+  const isStartingRecRef = useRef(false);
+
   const startRecording = async () => {
-    if (isBusy) return;
+    if (isBusy || isRecording || isStartingRecRef.current) return;
     if (!navigator.mediaDevices?.getUserMedia) {
       setTurns((prev) => [
         ...prev,
@@ -482,8 +492,11 @@ export function VoiceOrb() {
       return;
     }
 
+    isStartingRecRef.current = true;
+    let acquiredStream: MediaStream | null = null;
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      acquiredStream = stream;
       if (!mountedRef.current) {
         stream.getTracks().forEach((t) => t.stop());
         return;
@@ -501,6 +514,7 @@ export function VoiceOrb() {
       recorder.onstop = () => {
         stream.getTracks().forEach((t) => t.stop());
         streamRef.current = null;
+        if (!mountedRef.current) return;
         setActiveStream(null);
         const mimeType = recorder.mimeType || 'audio/webm';
         const blob = new Blob(chunksRef.current, { type: mimeType });
@@ -512,6 +526,7 @@ export function VoiceOrb() {
         setBusyPhase('transcribing');
         void transcribeAudio(blob)
           .then((res) => {
+            if (!mountedRef.current) return;
             const transcribeTrace: AgentTraceRecord = {
               id: `tr-stt-${Date.now()}`,
               name: 'voice.transcribe',
@@ -524,6 +539,7 @@ export function VoiceOrb() {
             return handleUserPrompt(res.transcript, transcribeTrace);
           })
           .catch((err) => {
+            if (!mountedRef.current) return;
             setIsBusy(false);
             setBusyPhase(null);
             setTurns((prev) => [
@@ -543,14 +559,22 @@ export function VoiceOrb() {
       recorder.start();
       setIsRecording(true);
     } catch {
-      setTurns((prev) => [
-        ...prev,
-        {
-          id: `ve-${Date.now()}`,
-          role: 'error',
-          text: 'Chưa được cấp quyền micro trên thiết bị này.',
-        },
-      ]);
+      acquiredStream?.getTracks().forEach((t) => t.stop());
+      streamRef.current = null;
+      if (mountedRef.current) {
+        setActiveStream(null);
+        setIsRecording(false);
+        setTurns((prev) => [
+          ...prev,
+          {
+            id: `ve-${Date.now()}`,
+            role: 'error',
+            text: 'Chưa được cấp quyền micro trên thiết bị này.',
+          },
+        ]);
+      }
+    } finally {
+      isStartingRecRef.current = false;
     }
   };
 

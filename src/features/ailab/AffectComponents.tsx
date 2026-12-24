@@ -137,8 +137,8 @@ export function ThinkingLoader({
   return (
     <span
       className={`aui-thinking is-${variant} is-${size} ${done ? 'is-done' : 'is-running'}`}
-      role="status"
-      aria-live="polite"
+      role={done ? undefined : 'status'}
+      aria-live={done ? undefined : 'polite'}
     >
       <span className="aui-thinking-icon">
         {done ? <CheckGlyph size={iconSize} /> : <RaySpinner size={iconSize} />}
@@ -157,7 +157,7 @@ export function ThinkingLoader({
 
 export function ToolCallCard({ trace }: { trace: AgentTraceRecord }) {
   const [open, setOpen] = useState(false);
-  const [copied, setCopied] = useState(false);
+  const [copyState, setCopyState] = useState<'idle' | 'copied' | 'failed'>('idle');
   const timerRef = useRef<number | null>(null);
 
   useEffect(() => {
@@ -173,8 +173,22 @@ export function ToolCallCard({ trace }: { trace: AgentTraceRecord }) {
     trace.output !== undefined ||
     Boolean(trace.error);
 
+  const scheduleCopyReset = () => {
+    if (timerRef.current !== null) {
+      window.clearTimeout(timerRef.current);
+    }
+    timerRef.current = window.setTimeout(() => {
+      setCopyState('idle');
+      timerRef.current = null;
+    }, 1500);
+  };
+
   const handleCopy = async () => {
-    if (!navigator.clipboard?.writeText) return;
+    if (!navigator.clipboard?.writeText) {
+      setCopyState('failed');
+      scheduleCopyReset();
+      return;
+    }
     const payload: Record<string, unknown> = {
       name: trace.name,
       status: trace.status,
@@ -186,16 +200,11 @@ export function ToolCallCard({ trace }: { trace: AgentTraceRecord }) {
 
     try {
       await navigator.clipboard.writeText(JSON.stringify(payload, null, 2));
-      setCopied(true);
-      if (timerRef.current !== null) {
-        window.clearTimeout(timerRef.current);
-      }
-      timerRef.current = window.setTimeout(() => {
-        setCopied(false);
-        timerRef.current = null;
-      }, 1500);
+      setCopyState('copied');
+      scheduleCopyReset();
     } catch {
-      setCopied(false);
+      setCopyState('failed');
+      scheduleCopyReset();
     }
   };
 
@@ -258,11 +267,15 @@ export function ToolCallCard({ trace }: { trace: AgentTraceRecord }) {
             <div className="aui-trace-actions">
               <button
                 type="button"
-                className={`aui-trace-copy ${copied ? 'is-copied' : ''}`}
+                className={`aui-trace-copy ${copyState === 'copied' ? 'is-copied' : ''}`}
                 onClick={() => void handleCopy()}
               >
-                {copied ? <Check size={12} /> : <Copy size={12} />}
-                {copied ? 'Đã chép' : 'Sao chép'}
+                {copyState === 'copied' ? <Check size={12} /> : <Copy size={12} />}
+                {copyState === 'copied'
+                  ? 'Đã chép'
+                  : copyState === 'failed'
+                    ? 'Không chép được'
+                    : 'Sao chép'}
               </button>
             </div>
           )}
