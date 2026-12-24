@@ -4,6 +4,7 @@ import { LibrarySidebar } from '../../components/LibrarySidebar.tsx';
 import { ReadingCanvas } from '../../components/ReadingCanvas.tsx';
 import { SavedMarksDrawer } from '../../components/DeepDivePanel.tsx';
 import { AiAssistantDrawer } from '../../components/AiAssistantDrawer.tsx';
+import { getProfileName, type VisibilityMode } from '../../shared/config/appConfig.ts';
 import { getLocalTodayKey, useTasksStore } from '../tasks/useTasksStore.ts';
 import {
   fetchLibraryTree,
@@ -340,19 +341,21 @@ export function ReaderPage() {
           setAiPendingSelection(text);
           setAiDrawerOpen(true);
         }}
-        onCreateTaskFromSelection={(text) => {
+        onCreateTaskFromSelection={(text, visibility?: VisibilityMode) => {
           if (!activeDoc) return;
+          const targetVis: VisibilityMode = visibility ?? 'shared';
           void useTasksStore
             .getState()
             .addTask({
               title: text.slice(0, 180),
               notes: text.length > 180 ? text : undefined,
               dueDate: getLocalTodayKey(),
+              visibility: targetVis,
               sourceDocId: activeDoc.id,
               sourceDocName: activeDoc.fileName,
             })
             .then(() => {
-              setTaskToast('Đã tạo việc từ DocLens');
+              setTaskToast(`Đã giao việc cho ${getProfileName(targetVis)}`);
               window.setTimeout(() => setTaskToast(null), 4000);
             });
         }}

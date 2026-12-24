@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   Bookmark,
-  CheckSquare,
   Columns2,
   Eye,
   FileDown,
@@ -15,9 +14,11 @@ import {
   Sparkles,
   Square,
   Upload,
+  Volume2,
   X,
 } from 'lucide-react';
 import { MARK_COLORS, MARK_COLOR_LIST } from '../constants/highlightCategories.ts';
+import type { VisibilityMode } from '../shared/config/appConfig.ts';
 import {
   exportDocumentToWord,
   exportMergedDocumentsToWord,
@@ -47,7 +48,7 @@ interface ReadingCanvasProps {
   isAiDrawerOpen: boolean;
   onToggleAiDrawer: () => void;
   onAskAiAboutSelection: (text: string) => void;
-  onCreateTaskFromSelection?: (text: string) => void;
+  onCreateTaskFromSelection?: (text: string, visibility?: VisibilityMode) => void;
 
   openDocs: ParsedDocument[];
   activeDoc: ParsedDocument | null;
@@ -276,13 +277,43 @@ export function ReadingCanvas({
   onReOcrWithVision,
 }: ReadingCanvasProps) {
   const [miniBar, setMiniBar] = useState<SelectionMiniBar | null>(null);
+  const [isSpeakingSelection, setIsSpeakingSelection] = useState(false);
   const [isDragOver, setIsDragOver] = useState(false);
   const [isExportingWord, setIsExportingWord] = useState(false);
   const [isExportingMerged, setIsExportingMerged] = useState(false);
   const [exportError, setExportError] = useState<string | null>(null);
+  const readProgressByDoc = useReaderStore((s) => s.readProgressByDoc);
   const viewportRef = useRef<HTMLDivElement | null>(null);
   const activeDocIdRef = useRef<string | null>(activeDoc?.id ?? null);
   const lastSavedPctRef = useRef<number>(-1);
+
+  useEffect(() => {
+    return () => {
+      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+        window.speechSynthesis.cancel();
+      }
+    };
+  }, []);
+
+  const handleToggleSpeakSelection = (text: string) => {
+    if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+    if (isSpeakingSelection) {
+      window.speechSynthesis.cancel();
+      setIsSpeakingSelection(false);
+      return;
+    }
+    window.speechSynthesis.cancel();
+    const utter = new SpeechSynthesisUtterance(text);
+    utter.lang = 'vi-VN';
+    const voices = window.speechSynthesis.getVoices();
+    const viVoice = voices.find((v) => v.lang.toLowerCase().startsWith('vi'));
+    if (viVoice) utter.voice = viVoice;
+    utter.rate = 1.02;
+    utter.onend = () => setIsSpeakingSelection(false);
+    utter.onerror = () => setIsSpeakingSelection(false);
+    setIsSpeakingSelection(true);
+    window.speechSynthesis.speak(utter);
+  };
 
   useEffect(() => {
     activeDocIdRef.current = activeDoc?.id ?? null;
@@ -455,6 +486,46 @@ export function ReadingCanvas({
 
   const fontSizePx = 16.5 + fontSizeStep * 1.5;
   const showSplit = Boolean(activeDoc && rawPreview && isSplitViewOpen);
+  const currentReadPct = activeDoc ? (readProgressByDoc[activeDoc.id] ?? 0) : 0;
+
+  const minimapTicks =
+    activeDoc && visibleBlocks.length > 0
+      ? (() => {
+          const denom = Math.max(1, visibleBlocks.length - 1);
+          const indexById = new Map<string, number>();
+          visibleBlocks.forEach((blk, idx) => indexById.set(blk.id, idx));
+          const ticks: Array<{
+            id: string;
+            blockId: string;
+            ratio: number;
+            color: string;
+            label: string;
+          }> = [];
+          for (const frame of docFrames) {
+            const idx = indexById.get(frame.blockId);
+            if (idx === undefined) continue;
+            ticks.push({
+              id: `mf-${frame.id}`,
+              blockId: frame.blockId,
+              ratio: idx / denom,
+              color: MARK_COLORS[frame.color].swatch,
+              label: frame.note || 'Khung đánh dấu',
+            });
+          }
+          for (const mark of docInlines) {
+            const idx = indexById.get(mark.blockId);
+            if (idx === undefined) continue;
+            ticks.push({
+              id: `mi-${mark.id}`,
+              blockId: mark.blockId,
+              ratio: idx / denom,
+              color: MARK_COLORS[mark.color].swatch,
+              label: mark.text.slice(0, 60),
+            });
+          }
+          return ticks;
+        })()
+      : [];
 
   const paperElement = activeDoc ? (
     <article
@@ -1006,6 +1077,18 @@ export function ReadingCanvas({
           <button
             type="button"
             className="minibar-btn"
+            onClick={() => handleToggleSpeakSelection(miniBar.selectedText)}
+            title={isSpeakingSelection ? 'Dừng đọc' : 'Đọc to đoạn chọn'}
+          >
+            {isSpeakingSelection ? <Square size={12} /> : <Volume2 size={13} />}
+            <span>{isSpeakingSelection ? 'Dừng' : 'Đọc to'}</span>
+          </button>
+
+          <div className="minibar-sep" />
+
+          <button
+            type="button"
+            className="minibar-btn"
             onClick={() => {
               const selected = miniBar.selectedText;
               window.getSelection()?.removeAllRanges();
@@ -1027,11 +1110,26 @@ export function ReadingCanvas({
                   const selected = miniBar.selectedText;
                   window.getSelection()?.removeAllRanges();
                   setMiniBar(null);
-                  onCreateTaskFromSelection(selected);
+                  onCreateTaskFromSelection(selected, 'shared');
                 }}
-                title="Tạo việc cần làm từ đoạn trích này"
+                title="Giao việc cho Sophie"
               >
-                <CheckSquare size={13} /> Tạo việc
+                <span className="minibar-owner-dot is-sophie" aria-hidden="true" />
+                <span>+ Sophie</span>
+              </button>
+              <button
+                type="button"
+                className="minibar-btn"
+                onClick={() => {
+                  const selected = miniBar.selectedText;
+                  window.getSelection()?.removeAllRanges();
+                  setMiniBar(null);
+                  onCreateTaskFromSelection(selected, 'private');
+                }}
+                title="Giao việc cho Lawrence"
+              >
+                <span className="minibar-owner-dot is-lawrence" aria-hidden="true" />
+                <span>+ Lawrence</span>
               </button>
             </>
           )}
@@ -1157,6 +1255,34 @@ export function ReadingCanvas({
           </div>
         )}
       </div>
+
+      {activeDoc && visibleBlocks.length > 0 && (
+        <aside className="doc-minimap" aria-label="Bản đồ vị trí đánh dấu">
+          <div
+            className="doc-minimap-indicator"
+            style={{ top: `${currentReadPct}%` }}
+          />
+          {minimapTicks.map((tick) => (
+            <button
+              key={tick.id}
+              type="button"
+              className="doc-minimap-tick"
+              style={{
+                top: `${Math.max(1, Math.min(99, tick.ratio * 100))}%`,
+                backgroundColor: tick.color,
+              }}
+              title={tick.label}
+              aria-label={`Chuyển đến: ${tick.label}`}
+              onClick={() => {
+                const el = document.getElementById(`doc-block-${tick.blockId}`);
+                if (el) {
+                  el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                }
+              }}
+            />
+          ))}
+        </aside>
+      )}
     </main>
   );
 }
