@@ -22,6 +22,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Clock,
+  GripVertical,
   Plus,
   Trash2,
   User,
@@ -51,6 +52,25 @@ const COLOR_OPTIONS: Array<{ id: EventColor; label: string; hex: string }> = [
 ];
 
 const WEEKDAYS = ['T2', 'T3', 'T4', 'T5', 'T6', 'T7', 'CN'];
+const DAY_HOURS = Array.from({ length: 18 }, (_, i) => i + 6);
+const HOUR_HEIGHT = 52;
+const DAY_START_MIN = 6 * 60;
+const DAY_END_MIN = 23 * 60 + 59;
+const TASK_MIME = 'application/x-amore-task';
+const EVENT_MIME = 'application/x-amore-event';
+
+function timeToMinutes(t: string): number {
+  const [h, m] = t.split(':').map((v) => Number.parseInt(v, 10));
+  if (Number.isNaN(h) || Number.isNaN(m)) return 9 * 60;
+  return h * 60 + m;
+}
+
+function minutesToTime(total: number): string {
+  const clamped = Math.max(0, Math.min(DAY_END_MIN, total));
+  const h = Math.floor(clamped / 60);
+  const m = clamped % 60;
+  return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+}
 
 interface EventModalState {
   editingId?: string;
@@ -72,12 +92,24 @@ export function CalendarPage() {
   const addEvent = useCalendarStore((s) => s.addEvent);
   const updateEvent = useCalendarStore((s) => s.updateEvent);
   const deleteEvent = useCalendarStore((s) => s.deleteEvent);
+  const scheduleTaskOnCalendar = useCalendarStore((s) => s.scheduleTaskOnCalendar);
 
   const tasks = useTasksStore((s) => s.tasks);
 
   const [view, setView] = useState<CalView>('month');
   const [cursorDate, setCursorDate] = useState<Date>(() => new Date());
   const [modal, setModal] = useState<EventModalState | null>(null);
+  const [dropTargetKey, setDropTargetKey] = useState<string | null>(null);
+  const [resizePreview, setResizePreview] = useState<{
+    eventId: string;
+    endMinutes: number;
+  } | null>(null);
+  const [resizeState, setResizeState] = useState<{
+    eventId: string;
+    startY: number;
+    startMinutes: number;
+    baseEndMinutes: number;
+  } | null>(null);
 
   const todayKey = getLocalTodayKey();
   const cursorKey = format(cursorDate, 'yyyy-MM-dd');
@@ -143,17 +175,104 @@ export function CalendarPage() {
     });
   };
 
-  const openNewEvent = (dateKey: string) => {
+  const openNewEvent = (dateKey: string, startTime = '09:00', endTime = '10:00') => {
     setModal({
       title: '',
       description: '',
       dateKey,
-      startTime: '09:00',
-      endTime: '10:00',
+      startTime,
+      endTime,
       allDay: false,
       color: activeProfile === 'private' ? 'blue' : 'rose',
       visibility: activeProfile,
     });
+  };
+
+  const handleDateDrop = async (
+    e: React.DragEvent,
+    targetDateKey: string,
+    targetHour?: number
+  ) => {
+    e.preventDefault();
+    setDropTargetKey(null);
+    const taskId = e.dataTransfer.getData(TASK_MIME);
+    const eventId = e.dataTransfer.getData(EVENT_MIME);
+
+    if (taskId) {
+      const task = tasks.find((t) => t.id === taskId);
+      if (!task) return;
+      const startH = targetHour ?? 9;
+      const startTime = `${String(startH).padStart(2, '0')}:00`;
+      const endTime = minutesToTime((startH + 1) * 60);
+      await scheduleTaskOnCalendar(task, targetDateKey, startTime, endTime);
+      return;
+    }
+
+    if (eventId) {
+      const evt = events.find((item) => item.id === eventId);
+      if (!evt) return;
+      if (targetHour !== undefined && !evt.allDay) {
+        const duration = Math.max(
+          30,
+          timeToMinutes(evt.endTime) - timeToMinutes(evt.startTime)
+        );
+        const nextStart = targetHour * 60;
+        const nextEnd = Math.min(DAY_END_MIN, nextStart + duration);
+        await updateEvent(evt.id, {
+          dateKey: targetDateKey,
+          startTime: minutesToTime(nextStart),
+          endTime: minutesToTime(nextEnd),
+        });
+      } else {
+        await updateEvent(evt.id, { dateKey: targetDateKey });
+      }
+    }
+  };
+
+  const handleResizePointerDown = (
+    e: React.PointerEvent<HTMLDivElement>,
+    evt: HubCalendarEventRecord
+  ) => {
+    e.stopPropagation();
+    e.preventDefault();
+    e.currentTarget.setPointerCapture(e.pointerId);
+    const startMinutes = timeToMinutes(evt.startTime);
+    const baseEndMinutes = Math.max(startMinutes + 30, timeToMinutes(evt.endTime));
+    setResizeState({
+      eventId: evt.id,
+      startY: e.clientY,
+      startMinutes,
+      baseEndMinutes,
+    });
+    setResizePreview({ eventId: evt.id, endMinutes: baseEndMinutes });
+  };
+
+  const handleResizePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!resizeState) return;
+    e.stopPropagation();
+    const deltaY = e.clientY - resizeState.startY;
+    const stepDelta = Math.round((deltaY / HOUR_HEIGHT) * 2) * 30;
+    const nextEnd = Math.max(
+      resizeState.startMinutes + 30,
+      Math.min(DAY_END_MIN, resizeState.baseEndMinutes + stepDelta)
+    );
+    setResizePreview({ eventId: resizeState.eventId, endMinutes: nextEnd });
+  };
+
+  const handleResizePointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!resizeState) return;
+    e.stopPropagation();
+    if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    }
+    const finalEnd =
+      resizePreview && resizePreview.eventId === resizeState.eventId
+        ? resizePreview.endMinutes
+        : resizeState.baseEndMinutes;
+    const eventId = resizeState.eventId;
+    setResizeState(null);
+    setResizePreview(null);
+    void updateEvent(eventId, { endTime: minutesToTime(finalEnd) });
   };
 
   const openEditEvent = (evt: HubCalendarEventRecord) => {
@@ -216,6 +335,8 @@ export function CalendarPage() {
   };
 
   const dayEvents = eventsByDate.get(cursorKey) ?? [];
+  const dayAllDayEvents = dayEvents.filter((evt) => evt.allDay);
+  const dayTimedEvents = dayEvents.filter((evt) => !evt.allDay);
 
   return (
     <div className="hub-page">
@@ -336,14 +457,33 @@ export function CalendarPage() {
                         key={key}
                         className={`cal-day-cell ${isOutside ? 'is-outside' : ''} ${
                           isToday ? 'is-today' : ''
-                        }`}
+                        } ${dropTargetKey === key ? 'is-drop-target' : ''}`}
                         onClick={() => openNewEvent(key)}
+                        onDragOver={(e) => {
+                          if (
+                            e.dataTransfer.types.includes(TASK_MIME) ||
+                            e.dataTransfer.types.includes(EVENT_MIME)
+                          ) {
+                            e.preventDefault();
+                            setDropTargetKey(key);
+                          }
+                        }}
+                        onDragLeave={() => {
+                          if (dropTargetKey === key) setDropTargetKey(null);
+                        }}
+                        onDrop={(e) => void handleDateDrop(e, key)}
                       >
                         <span className="cal-day-num">{format(day, 'd')}</span>
                         {evts.slice(0, 3).map((evt) => (
                           <button
                             key={evt.id}
                             type="button"
+                            draggable
+                            onDragStart={(e) => {
+                              e.stopPropagation();
+                              e.dataTransfer.setData(EVENT_MIME, evt.id);
+                              e.dataTransfer.effectAllowed = 'move';
+                            }}
                             className={`cal-event-pill color-${evt.color}`}
                             onClick={(e) => {
                               e.stopPropagation();
@@ -372,7 +512,25 @@ export function CalendarPage() {
                   const evts = eventsByDate.get(key) ?? [];
                   const isToday = key === todayKey;
                   return (
-                    <div key={key} className="cal-week-col">
+                    <div
+                      key={key}
+                      className={`cal-week-col ${
+                        dropTargetKey === key ? 'is-drop-target' : ''
+                      }`}
+                      onDragOver={(e) => {
+                        if (
+                          e.dataTransfer.types.includes(TASK_MIME) ||
+                          e.dataTransfer.types.includes(EVENT_MIME)
+                        ) {
+                          e.preventDefault();
+                          setDropTargetKey(key);
+                        }
+                      }}
+                      onDragLeave={() => {
+                        if (dropTargetKey === key) setDropTargetKey(null);
+                      }}
+                      onDrop={(e) => void handleDateDrop(e, key)}
+                    >
                       <div
                         className={`cal-week-head ${isToday ? 'is-today' : ''}`}
                         onClick={() => {
@@ -387,6 +545,12 @@ export function CalendarPage() {
                           <button
                             key={evt.id}
                             type="button"
+                            draggable
+                            onDragStart={(e) => {
+                              e.stopPropagation();
+                              e.dataTransfer.setData(EVENT_MIME, evt.id);
+                              e.dataTransfer.effectAllowed = 'move';
+                            }}
                             className={`cal-week-card color-${evt.color}`}
                             onClick={() => openEditEvent(evt)}
                           >
@@ -411,41 +575,112 @@ export function CalendarPage() {
             )}
 
             {view === 'day' && (
-              <div className="cal-day-list">
-                {dayEvents.length === 0 ? (
-                  <p className="settings-note" style={{ margin: 0 }}>
-                    Chưa có sự kiện nào trong ngày {format(cursorDate, 'dd/MM/yyyy')}. Bấm <strong>Thêm sự kiện</strong> hoặc chọn việc ở cột <strong>Time Blocking</strong>.
-                  </p>
-                ) : (
-                  dayEvents.map((evt) => (
-                    <div key={evt.id} className="cal-day-row">
-                      <span className="cal-day-row-time">
-                        {evt.allDay ? 'Cả ngày' : `${evt.startTime} – ${evt.endTime}`}
-                      </span>
-                      <div className="cal-day-row-main">
-                        <div className="cal-day-row-title">{evt.title}</div>
-                        {evt.description && (
-                          <div className="cal-day-row-desc">{evt.description}</div>
-                        )}
-                      </div>
-                      <span
-                        className={`vis-toggle-pill ${
-                          evt.visibility === 'shared' ? 'is-shared' : 'is-private'
-                        }`}
-                      >
-                        <User size={11} />{' '}
-                        {evt.visibility === 'shared' ? 'Sophie' : 'Lawrence'}
-                      </span>
-                      <button
-                        type="button"
-                        className="hub-btn"
-                        onClick={() => openEditEvent(evt)}
-                      >
-                        Sửa
-                      </button>
+              <div className="cal-day-schedule">
+                {dayAllDayEvents.length > 0 && (
+                  <div className="cal-allday-strip">
+                    <span className="cal-allday-label">Cả ngày</span>
+                    <div className="cal-allday-list">
+                      {dayAllDayEvents.map((evt) => (
+                        <button
+                          key={evt.id}
+                          type="button"
+                          className={`cal-event-pill color-${evt.color}`}
+                          onClick={() => openEditEvent(evt)}
+                        >
+                          {evt.title}
+                        </button>
+                      ))}
                     </div>
-                  ))
+                  </div>
                 )}
+
+                <div className="cal-day-grid-wrap">
+                  {DAY_HOURS.map((hour) => {
+                    const slotKey = `${cursorKey}:${hour}`;
+                    const hourLabel = `${String(hour).padStart(2, '0')}:00`;
+                    const nextLabel = minutesToTime((hour + 1) * 60);
+                    return (
+                      <div
+                        key={hour}
+                        className={`cal-hour-row ${
+                          dropTargetKey === slotKey ? 'is-drop-target' : ''
+                        }`}
+                        onClick={() => openNewEvent(cursorKey, hourLabel, nextLabel)}
+                        onDragOver={(e) => {
+                          if (
+                            e.dataTransfer.types.includes(TASK_MIME) ||
+                            e.dataTransfer.types.includes(EVENT_MIME)
+                          ) {
+                            e.preventDefault();
+                            setDropTargetKey(slotKey);
+                          }
+                        }}
+                        onDragLeave={() => {
+                          if (dropTargetKey === slotKey) setDropTargetKey(null);
+                        }}
+                        onDrop={(e) => void handleDateDrop(e, cursorKey, hour)}
+                      >
+                        <span className="cal-hour-label">{hourLabel}</span>
+                        <div className="cal-hour-lane" />
+                      </div>
+                    );
+                  })}
+
+                  <div className="cal-timed-layer">
+                    {dayTimedEvents.map((evt) => {
+                      const rawStart = timeToMinutes(evt.startTime);
+                      const effectiveEnd =
+                        resizePreview?.eventId === evt.id
+                          ? resizePreview.endMinutes
+                          : timeToMinutes(evt.endTime);
+                      const clampedStart = Math.max(DAY_START_MIN, rawStart);
+                      const durationMin = Math.max(30, effectiveEnd - rawStart);
+                      const topPx = ((clampedStart - DAY_START_MIN) / 60) * HOUR_HEIGHT;
+                      const heightPx = Math.max(26, (durationMin / 60) * HOUR_HEIGHT);
+                      const displayEnd = minutesToTime(effectiveEnd);
+
+                      return (
+                        <div
+                          key={evt.id}
+                          draggable={resizeState === null}
+                          onDragStart={(e) => {
+                            if (resizeState !== null) {
+                              e.preventDefault();
+                              return;
+                            }
+                            e.stopPropagation();
+                            e.dataTransfer.setData(EVENT_MIME, evt.id);
+                            e.dataTransfer.effectAllowed = 'move';
+                          }}
+                          className={`cal-timed-event color-${evt.color}`}
+                          style={{ top: `${topPx}px`, height: `${heightPx}px` }}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            openEditEvent(evt);
+                          }}
+                        >
+                          <div className="cal-timed-event-head">
+                            <span className="cal-timed-title">{evt.title}</span>
+                            <span className="cal-timed-time">
+                              {evt.startTime} – {displayEnd}
+                            </span>
+                          </div>
+                          {evt.description && heightPx >= 50 && (
+                            <div className="cal-timed-desc">{evt.description}</div>
+                          )}
+                          <div
+                            className="cal-resize-handle"
+                            onPointerDown={(e) => handleResizePointerDown(e, evt)}
+                            onPointerMove={handleResizePointerMove}
+                            onPointerUp={handleResizePointerUp}
+                            onClick={(e) => e.stopPropagation()}
+                            title="Kéo để đổi thời lượng"
+                          />
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
               </div>
             )}
           </div>
@@ -455,7 +690,7 @@ export function CalendarPage() {
               <CheckSquare size={15} /> Time Blocking (Task)
             </h3>
             <p className="settings-note" style={{ margin: 0 }}>
-              Chọn nhanh việc chưa xếp giờ để gắn vào khung giờ cụ thể trên lịch.
+              Kéo thả trực tiếp vào ô lịch hoặc bấm Xếp vào lịch.
             </p>
             {unscheduledTasks.length === 0 ? (
               <p className="settings-note" style={{ margin: 0 }}>
@@ -463,8 +698,19 @@ export function CalendarPage() {
               </p>
             ) : (
               unscheduledTasks.map((task) => (
-                <div key={task.id} className="cal-block-item">
-                  <span className="cal-block-title">{task.title}</span>
+                <div
+                  key={task.id}
+                  className="cal-block-item is-draggable"
+                  draggable
+                  onDragStart={(e) => {
+                    e.dataTransfer.setData(TASK_MIME, task.id);
+                    e.dataTransfer.effectAllowed = 'copyMove';
+                  }}
+                >
+                  <div className="cal-block-head">
+                    <GripVertical size={13} className="cal-block-grip" aria-hidden="true" />
+                    <span className="cal-block-title">{task.title}</span>
+                  </div>
                   <button
                     type="button"
                     className="hub-btn"
