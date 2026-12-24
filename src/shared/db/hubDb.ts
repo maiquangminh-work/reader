@@ -28,6 +28,7 @@ export interface HubTaskRecord {
   status: TaskStatus;
   priority: TaskPriority;
   dueDate?: string; // Local YYYY-MM-DD
+  sortOrder?: number;
   tags: string[];
   subtasks: TaskSubItem[];
   sourceDocId?: string;
@@ -247,7 +248,7 @@ export async function exportWorkspaceBackup(): Promise<void> {
   const a = document.createElement('a');
   const dateStamp = new Date().toISOString().slice(0, 10);
   a.href = url;
-  a.download = `home-backup-${dateStamp}.json`;
+  a.download = `amore-backup-${dateStamp}.json`;
   document.body.appendChild(a);
   a.click();
   a.remove();

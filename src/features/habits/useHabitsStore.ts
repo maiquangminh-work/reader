@@ -164,6 +164,11 @@ export const useHabitsStore = create<HabitsState>()((set, get) => ({
     set((s) => ({
       healthLogs: { ...s.healthLogs, [dateKey]: updated },
     }));
+    if (patch.mood !== undefined) {
+      useAppStore
+        .getState()
+        .setCoupleMood(useAppStore.getState().activeProfile, dateKey, patch.mood);
+    }
   },
 
   isCompleted: (habitId, dateKey) => {

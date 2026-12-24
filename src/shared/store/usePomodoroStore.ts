@@ -1,8 +1,11 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import { format } from 'date-fns';
+import type { VisibilityMode } from '../config/appConfig.ts';
+import { useAppStore } from './useAppStore.ts';
 
 export type PomodoroMode = 'focus' | 'short' | 'long';
+export type AmbientSoundId = 'off' | 'rain' | 'warm';
 
 export const POMODORO_DURATIONS: Record<PomodoroMode, number> = {
   focus: 25 * 60,
@@ -19,6 +22,9 @@ interface PomodoroState {
   secondsLeft: number;
   isRunning: boolean;
   isOpen: boolean;
+  isZenOpen: boolean;
+  ownerProfile: VisibilityMode | null;
+  ambientSound: AmbientSoundId;
   activeTaskId: string | null;
   activeTaskTitle: string | null;
   completedToday: number;
@@ -28,8 +34,10 @@ interface PomodoroState {
   toggleRunning: () => void;
   reset: () => void;
   switchMode: (mode: PomodoroMode) => void;
-  tick: () => boolean; // returns true when timer hit 0
+  tick: () => boolean;
   setOpen: (open: boolean) => void;
+  setZenOpen: (open: boolean) => void;
+  setAmbientSound: (sound: AmbientSoundId) => void;
   clearTask: () => void;
 }
 
@@ -40,6 +48,9 @@ export const usePomodoroStore = create<PomodoroState>()(
       secondsLeft: POMODORO_DURATIONS.focus,
       isRunning: false,
       isOpen: false,
+      isZenOpen: false,
+      ownerProfile: null,
+      ambientSound: 'off',
       activeTaskId: null,
       activeTaskTitle: null,
       completedToday: 0,
@@ -51,20 +62,28 @@ export const usePomodoroStore = create<PomodoroState>()(
           secondsLeft: POMODORO_DURATIONS.focus,
           isRunning: true,
           isOpen: true,
+          ownerProfile: useAppStore.getState().activeProfile,
           activeTaskId: taskId,
           activeTaskTitle: title,
         }),
 
       toggleRunning: () =>
-        set((s) => ({
-          isRunning: !s.isRunning,
-          isOpen: true,
-        })),
+        set((s) => {
+          const nextRunning = !s.isRunning;
+          return {
+            isRunning: nextRunning,
+            isOpen: true,
+            ownerProfile: nextRunning
+              ? useAppStore.getState().activeProfile
+              : s.ownerProfile,
+          };
+        }),
 
       reset: () =>
         set((s) => ({
           secondsLeft: POMODORO_DURATIONS[s.mode],
           isRunning: false,
+          ownerProfile: null,
         })),
 
       switchMode: (mode) =>
@@ -106,6 +125,8 @@ export const usePomodoroStore = create<PomodoroState>()(
       },
 
       setOpen: (isOpen) => set({ isOpen }),
+      setZenOpen: (isZenOpen) => set({ isZenOpen }),
+      setAmbientSound: (ambientSound) => set({ ambientSound }),
       clearTask: () => set({ activeTaskId: null, activeTaskTitle: null }),
     }),
     {
@@ -113,6 +134,7 @@ export const usePomodoroStore = create<PomodoroState>()(
       partialize: (s) => ({
         completedToday: s.completedToday,
         lastDateKey: s.lastDateKey,
+        ambientSound: s.ambientSound,
       }),
     }
   )

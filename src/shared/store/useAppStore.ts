@@ -8,6 +8,17 @@ import {
 
 export type AppTheme = 'light' | 'dark';
 
+export interface CouplePinnedNote {
+  text: string;
+  from: VisibilityMode;
+  updatedAt: string;
+}
+
+export interface CoupleDailyMood {
+  dateKey: string;
+  mood: 1 | 2 | 3 | 4 | 5;
+}
+
 interface AppPreferencesState {
   theme: AppTheme;
   activeProfile: VisibilityMode;
@@ -15,6 +26,8 @@ interface AppPreferencesState {
   enabledModules: Record<AppModuleId, boolean>;
   defaultVisibility: VisibilityMode;
   privacyMask: boolean;
+  coupleNotes: Record<VisibilityMode, CouplePinnedNote | null>;
+  coupleMoods: Record<VisibilityMode, CoupleDailyMood | null>;
   isCommandPaletteOpen: boolean;
   isQuickCaptureOpen: boolean;
   isVoiceOpen: boolean;
@@ -27,6 +40,9 @@ interface AppPreferencesState {
   setModuleEnabled: (id: AppModuleId, enabled: boolean) => void;
   setDefaultVisibility: (mode: VisibilityMode) => void;
   togglePrivacyMask: () => void;
+  sendCoupleNote: (to: VisibilityMode, text: string, from: VisibilityMode) => void;
+  dismissCoupleNote: (forProfile: VisibilityMode) => void;
+  setCoupleMood: (profile: VisibilityMode, dateKey: string, mood: 1 | 2 | 3 | 4 | 5) => void;
   setCommandPaletteOpen: (open: boolean) => void;
   setQuickCaptureOpen: (open: boolean) => void;
   openVoice: (opts?: { autoListen?: boolean; prompt?: string }) => void;
@@ -60,6 +76,8 @@ export const useAppStore = create<AppPreferencesState>()(
       enabledModules: { ...DEFAULT_ENABLED_MODULES },
       defaultVisibility: APP_CONFIG.defaultVisibility,
       privacyMask: false,
+      coupleNotes: { shared: null, private: null },
+      coupleMoods: { shared: null, private: null },
       isCommandPaletteOpen: false,
       isQuickCaptureOpen: false,
       isVoiceOpen: false,
@@ -80,6 +98,34 @@ export const useAppStore = create<AppPreferencesState>()(
         }),
       setDefaultVisibility: (defaultVisibility) => set({ defaultVisibility }),
       togglePrivacyMask: () => set((s) => ({ privacyMask: !s.privacyMask })),
+      sendCoupleNote: (to, text, from) => {
+        const clean = text.trim();
+        if (!clean) return;
+        set((s) => ({
+          coupleNotes: {
+            ...s.coupleNotes,
+            [to]: {
+              text: clean,
+              from,
+              updatedAt: new Date().toISOString(),
+            },
+          },
+        }));
+      },
+      dismissCoupleNote: (forProfile) =>
+        set((s) => ({
+          coupleNotes: {
+            ...s.coupleNotes,
+            [forProfile]: null,
+          },
+        })),
+      setCoupleMood: (profile, dateKey, mood) =>
+        set((s) => ({
+          coupleMoods: {
+            ...s.coupleMoods,
+            [profile]: { dateKey, mood },
+          },
+        })),
       setCommandPaletteOpen: (isCommandPaletteOpen) =>
         set({ isCommandPaletteOpen }),
       setQuickCaptureOpen: (isQuickCaptureOpen) => set({ isQuickCaptureOpen }),
@@ -126,6 +172,8 @@ export const useAppStore = create<AppPreferencesState>()(
         enabledModules: s.enabledModules,
         defaultVisibility: s.defaultVisibility,
         privacyMask: s.privacyMask,
+        coupleNotes: s.coupleNotes,
+        coupleMoods: s.coupleMoods,
       }),
       onRehydrateStorage: () => (state) => {
         if (!state) return;
@@ -139,6 +187,22 @@ export const useAppStore = create<AppPreferencesState>()(
         }
         if (typeof state.enabledModules.ailab !== 'boolean') {
           state.setModuleEnabled('ailab', true);
+        }
+        if (!state.coupleNotes || typeof state.coupleNotes !== 'object') {
+          state.coupleNotes = { shared: null, private: null };
+        } else {
+          state.coupleNotes = {
+            shared: state.coupleNotes.shared ?? null,
+            private: state.coupleNotes.private ?? null,
+          };
+        }
+        if (!state.coupleMoods || typeof state.coupleMoods !== 'object') {
+          state.coupleMoods = { shared: null, private: null };
+        } else {
+          state.coupleMoods = {
+            shared: state.coupleMoods.shared ?? null,
+            private: state.coupleMoods.private ?? null,
+          };
         }
       },
     }

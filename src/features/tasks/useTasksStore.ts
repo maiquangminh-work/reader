@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { format } from 'date-fns';
+import { addDays, format } from 'date-fns';
 import {
   hubDb,
   type HubTaskRecord,
@@ -130,6 +130,14 @@ function sortTasks(list: HubTaskRecord[]): HubTaskRecord[] {
     if ((a.status === 'done') !== (b.status === 'done')) {
       return a.status === 'done' ? 1 : -1;
     }
+    const aHasOrder = a.sortOrder !== undefined;
+    const bHasOrder = b.sortOrder !== undefined;
+    if (aHasOrder && bHasOrder && a.sortOrder !== b.sortOrder) {
+      return a.sortOrder! - b.sortOrder!;
+    }
+    if (aHasOrder !== bHasOrder) {
+      return aHasOrder ? -1 : 1;
+    }
     if (a.dueDate && b.dueDate && a.dueDate !== b.dueDate) {
       return a.dueDate.localeCompare(b.dueDate);
     }
@@ -153,6 +161,9 @@ interface TasksState {
   updateTask: (id: string, patch: Partial<Omit<HubTaskRecord, 'id'>>) => Promise<void>;
   toggleTaskDone: (id: string) => Promise<void>;
   toggleTaskVisibility: (id: string) => Promise<void>;
+  reorderTasks: (draggedId: string, targetId: string) => Promise<void>;
+  sendTaskToPartner: (id: string) => Promise<VisibilityMode | null>;
+  deferTaskToTomorrow: (id: string) => Promise<string | null>;
   deleteTask: (id: string) => Promise<void>;
   addSubtask: (taskId: string, title: string) => Promise<void>;
   toggleSubtask: (taskId: string, subId: string) => Promise<void>;
@@ -279,6 +290,58 @@ export const useTasksStore = create<TasksState>()((set, get) => ({
     await get().updateTask(id, {
       visibility: existing.visibility === 'shared' ? 'private' : 'shared',
     });
+  },
+
+  reorderTasks: async (draggedId, targetId) => {
+    if (draggedId === targetId) return;
+    const allTasks = get().tasks;
+    const dragged = allTasks.find((t) => t.id === draggedId);
+    if (!dragged || dragged.status === 'done') return;
+
+    const group = allTasks.filter(
+      (t) => t.visibility === dragged.visibility && t.status !== 'done'
+    );
+    const fromIdx = group.findIndex((t) => t.id === draggedId);
+    const toIdx = group.findIndex((t) => t.id === targetId);
+    if (fromIdx === -1 || toIdx === -1) return;
+
+    const reordered = [...group];
+    const [moved] = reordered.splice(fromIdx, 1);
+    reordered.splice(toIdx, 0, moved);
+
+    const now = new Date().toISOString();
+    const updatedGroup = reordered.map((task, idx) => ({
+      ...task,
+      sortOrder: idx,
+      updatedAt: now,
+    }));
+
+    const byId = new Map<string, HubTaskRecord>();
+    for (const item of updatedGroup) {
+      byId.set(item.id, item);
+    }
+
+    await hubDb.tasks.bulkPut(updatedGroup);
+    set((s) => ({
+      tasks: sortTasks(s.tasks.map((t) => byId.get(t.id) ?? t)),
+    }));
+  },
+
+  sendTaskToPartner: async (id) => {
+    const existing = get().tasks.find((t) => t.id === id);
+    if (!existing) return null;
+    const nextVisibility: VisibilityMode =
+      existing.visibility === 'shared' ? 'private' : 'shared';
+    await get().updateTask(id, { visibility: nextVisibility });
+    return nextVisibility;
+  },
+
+  deferTaskToTomorrow: async (id) => {
+    const existing = get().tasks.find((t) => t.id === id);
+    if (!existing) return null;
+    const tomorrow = format(addDays(new Date(), 1), 'yyyy-MM-dd');
+    await get().updateTask(id, { dueDate: tomorrow, status: 'todo' });
+    return tomorrow;
   },
 
   deleteTask: async (id) => {
