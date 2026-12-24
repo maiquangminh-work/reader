@@ -4,19 +4,25 @@ import { format } from 'date-fns';
 import { vi } from 'date-fns/locale';
 import {
   ArrowRight,
-  CheckCircle2,
-  Circle,
+  ArrowUpRight,
+  Check,
   Inbox,
   Mic,
   Pause,
   Play,
   Plus,
+  Send,
   Sparkles,
 } from 'lucide-react';
 import { Link } from 'react-router-dom';
-import { getProfileName } from '../../shared/config/appConfig.ts';
+import {
+  getProfileName,
+  type VisibilityMode,
+} from '../../shared/config/appConfig.ts';
+import { AnimatedCheck } from '../../shared/components/AnimatedCheck.tsx';
 import { useAppStore } from '../../shared/store/useAppStore.ts';
 import { usePomodoroStore } from '../../shared/store/usePomodoroStore.ts';
+import { triggerHaptic } from '../../shared/utils/ambientAudio.ts';
 import { formatTimer } from '../../app/PomodoroBar.tsx';
 import { getLocalTodayKey, useTasksStore } from '../tasks/useTasksStore.ts';
 import { useAiLabStore } from '../ailab/useAiLabStore.ts';
@@ -48,12 +54,16 @@ function getGreeting(hour: number): string {
 
 export function HomePage() {
   const activeProfile = useAppStore((s) => s.activeProfile);
+  const coupleNotes = useAppStore((s) => s.coupleNotes);
+  const sendCoupleNote = useAppStore((s) => s.sendCoupleNote);
+  const dismissCoupleNote = useAppStore((s) => s.dismissCoupleNote);
   const setQuickCaptureOpen = useAppStore((s) => s.setQuickCaptureOpen);
   const openVoice = useAppStore((s) => s.openVoice);
 
   const tasks = useTasksStore((s) => s.tasks);
   const addTask = useTasksStore((s) => s.addTask);
   const toggleTaskDone = useTasksStore((s) => s.toggleTaskDone);
+  const sendTaskToPartner = useTasksStore((s) => s.sendTaskToPartner);
 
   const pomoSeconds = usePomodoroStore((s) => s.secondsLeft);
   const pomoRunning = usePomodoroStore((s) => s.isRunning);
@@ -65,9 +75,17 @@ export function HomePage() {
   const [newTaskTitle, setNewTaskTitle] = useState('');
   const [quickNote, setQuickNote] = useState('');
   const [noteSavedToast, setNoteSavedToast] = useState(false);
+  const [coupleNoteDraft, setCoupleNoteDraft] = useState('');
+  const [coupleNoteSentToast, setCoupleNoteSentToast] = useState<string | null>(null);
+  const [handoffToast, setHandoffToast] = useState<string | null>(null);
 
   const now = new Date();
   const todayKey = getLocalTodayKey();
+  const partnerProfile: VisibilityMode =
+    activeProfile === 'shared' ? 'private' : 'shared';
+  const partnerName = getProfileName(partnerProfile);
+  const partnerInitial = partnerProfile === 'private' ? 'L' : 'S';
+  const pinnedForMe = coupleNotes[activeProfile];
   const greeting = `${getGreeting(now.getHours())}, ${getProfileName(activeProfile)}`;
   const dateLabel = format(now, "EEEE, dd 'tháng' MM", { locale: vi });
 
@@ -120,6 +138,27 @@ export function HomePage() {
     openVoice({ prompt: clean });
   };
 
+  const handleSendCoupleNote = (e: React.FormEvent) => {
+    e.preventDefault();
+    const clean = coupleNoteDraft.trim();
+    if (!clean) return;
+    sendCoupleNote(partnerProfile, clean, activeProfile);
+    setCoupleNoteDraft('');
+    triggerHaptic(12);
+    setCoupleNoteSentToast(`Đã ghim cho ${partnerName}`);
+    window.setTimeout(() => setCoupleNoteSentToast(null), 2000);
+  };
+
+  const handleHandoffTask = async (taskId: string) => {
+    const nextVis = await sendTaskToPartner(taskId);
+    if (!nextVis) return;
+    triggerHaptic(14);
+    setHandoffToast(`Đã chuyển sang ${getProfileName(nextVis)}`);
+    window.setTimeout(() => setHandoffToast(null), 2000);
+  };
+
+  const isAllDone = todayDoneTasks.length > 0 && todayOpenTasks.length === 0;
+
   return (
     <div className="hub-page">
       <motion.div
@@ -128,10 +167,22 @@ export function HomePage() {
         initial="hidden"
         animate="show"
       >
-        {/* Header */}
         <motion.header className="home-header" variants={ITEM_VARIANTS}>
           <div className="home-header-title">
-            <h1>{greeting}</h1>
+            <h1>
+              <AnimatePresence mode="wait">
+                <motion.span
+                  key={activeProfile}
+                  initial={{ opacity: 0, y: 4 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -4 }}
+                  transition={{ duration: 0.16, ease: EASE_OUT }}
+                  style={{ display: 'inline-block' }}
+                >
+                  {greeting}
+                </motion.span>
+              </AnimatePresence>
+            </h1>
             <span className="home-header-date">{dateLabel}</span>
           </div>
 
@@ -158,13 +209,60 @@ export function HomePage() {
           </div>
         </motion.header>
 
-        {/* Focused 2-column Home: Tasks + Quick Note / AI */}
+        <motion.section className="couple-note-bar" variants={ITEM_VARIANTS}>
+          {pinnedForMe && (
+            <div className="couple-note-pinned">
+              <span className="couple-note-text">
+                <strong>Lời nhắn từ {getProfileName(pinnedForMe.from)}:</strong>{' '}
+                {pinnedForMe.text}
+              </span>
+              <button
+                type="button"
+                className="couple-note-dismiss"
+                onClick={() => {
+                  triggerHaptic(10);
+                  dismissCoupleNote(activeProfile);
+                }}
+                title="Đã đọc"
+                aria-label="Đã đọc lời nhắn"
+              >
+                <Check size={14} />
+              </button>
+            </div>
+          )}
+
+          <form className="couple-note-form" onSubmit={handleSendCoupleNote}>
+            <input
+              type="text"
+              value={coupleNoteDraft}
+              onChange={(e) => setCoupleNoteDraft(e.target.value)}
+              placeholder={`Ghim lời nhắn nhanh cho ${partnerName}...`}
+              aria-label={`Ghim lời nhắn nhanh cho ${partnerName}`}
+            />
+            {coupleNoteSentToast && (
+              <span className="couple-note-confirm">{coupleNoteSentToast}</span>
+            )}
+            <button
+              type="submit"
+              className="couple-note-send"
+              disabled={!coupleNoteDraft.trim()}
+              aria-label={`Gửi lời nhắn cho ${partnerName}`}
+            >
+              <Send size={13} />
+              <span>Gửi</span>
+            </button>
+          </form>
+        </motion.section>
+
         <motion.section className="home-focus-grid" variants={ITEM_VARIANTS}>
-          <div className="bento-card">
+          <div className={`bento-card bento-tasks-card ${isAllDone ? 'is-all-done' : ''}`}>
             <div className="bento-card-header">
               <h2 className="bento-card-title">
                 Việc hôm nay
                 <span className="bento-card-count">{todayOpenTasks.length}</span>
+                {handoffToast && (
+                  <span className="bento-handoff-pill">{handoffToast}</span>
+                )}
               </h2>
               <Link to="/tasks" className="hub-link">
                 Tất cả
@@ -219,9 +317,19 @@ export function HomePage() {
                         onClick={() => void toggleTaskDone(task.id)}
                         aria-label={`Đánh dấu hoàn thành ${task.title}`}
                       >
-                        <Circle size={16} />
+                        <AnimatedCheck checked={false} />
                       </button>
                       <span className="bento-task-title">{task.title}</span>
+                      <button
+                        type="button"
+                        className={`bento-handoff-btn is-${partnerProfile === 'private' ? 'lawrence' : 'sophie'}`}
+                        onClick={() => void handleHandoffTask(task.id)}
+                        title={`Chuyển việc này sang ${partnerName}`}
+                        aria-label={`Chuyển việc ${task.title} sang ${partnerName}`}
+                      >
+                        <ArrowUpRight size={12} />
+                        <span>{partnerInitial}</span>
+                      </button>
                     </motion.li>
                   ))}
                 </AnimatePresence>
@@ -242,7 +350,7 @@ export function HomePage() {
                         onClick={() => void toggleTaskDone(task.id)}
                         aria-label={`Mở lại ${task.title}`}
                       >
-                        <CheckCircle2 size={16} />
+                        <AnimatedCheck checked />
                       </button>
                       <span className="bento-task-title">{task.title}</span>
                     </li>

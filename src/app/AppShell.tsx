@@ -27,9 +27,10 @@ import {
   type AppModuleId,
 } from '../shared/config/appConfig.ts';
 import { useAppStore } from '../shared/store/useAppStore.ts';
+import { usePomodoroStore } from '../shared/store/usePomodoroStore.ts';
 import { AmoreLogo } from '../shared/components/AmoreLogo.tsx';
 import { getCommandShortcutLabel } from '../shared/utils/platform.ts';
-import { useTasksStore } from '../features/tasks/useTasksStore.ts';
+import { getLocalTodayKey, useTasksStore } from '../features/tasks/useTasksStore.ts';
 import { useCalendarStore } from '../features/calendar/useCalendarStore.ts';
 import { useHabitsStore } from '../features/habits/useHabitsStore.ts';
 import { useAiLabStore } from '../features/ailab/useAiLabStore.ts';
@@ -60,11 +61,13 @@ function ModuleNavIcon({ id, size = 17 }: { id: AppModuleId; size?: number }) {
 }
 
 const PILL_SPRING = { duration: 0.2, ease: [0.23, 1, 0.32, 1] as const };
+const MOOD_EMOJIS = ['😫', '😕', '😐', '🙂', '😄'] as const;
 
 export function AppShell({ children }: { children: ReactNode }) {
   const location = useLocation();
   const theme = useAppStore((s) => s.theme);
   const activeProfile = useAppStore((s) => s.activeProfile);
+  const coupleMoods = useAppStore((s) => s.coupleMoods);
   const isRailCollapsed = useAppStore((s) => s.isRailCollapsed);
   const enabledModules = useAppStore((s) => s.enabledModules);
   const toggleRailCollapsed = useAppStore((s) => s.toggleRailCollapsed);
@@ -72,6 +75,18 @@ export function AppShell({ children }: { children: ReactNode }) {
   const setActiveProfile = useAppStore((s) => s.setActiveProfile);
   const setCommandPaletteOpen = useAppStore((s) => s.setCommandPaletteOpen);
   const openVoice = useAppStore((s) => s.openVoice);
+
+  const pomoRunning = usePomodoroStore((s) => s.isRunning);
+  const pomoOwner = usePomodoroStore((s) => s.ownerProfile);
+  const todayKey = getLocalTodayKey();
+  const sophieMood =
+    coupleMoods.shared?.dateKey === todayKey
+      ? MOOD_EMOJIS[coupleMoods.shared.mood - 1]
+      : null;
+  const lawrenceMood =
+    coupleMoods.private?.dateKey === todayKey
+      ? MOOD_EMOJIS[coupleMoods.private.mood - 1]
+      : null;
 
   const [isMoreOpen, setIsMoreOpen] = useState(false);
   const commandShortcut = getCommandShortcutLabel();
@@ -170,6 +185,18 @@ export function AppShell({ children }: { children: ReactNode }) {
             >
               <span className="profile-dot is-sophie" aria-hidden="true" />
               <span>Sophie</span>
+              {sophieMood && (
+                <span className="profile-mood-emoji" aria-hidden="true">
+                  {sophieMood}
+                </span>
+              )}
+              {pomoRunning && pomoOwner === 'shared' && (
+                <span
+                  className="profile-focus-dot"
+                  title="Đang tập trung Pomodoro"
+                  aria-label="Đang tập trung Pomodoro"
+                />
+              )}
             </button>
             <button
               type="button"
@@ -180,6 +207,18 @@ export function AppShell({ children }: { children: ReactNode }) {
             >
               <span className="profile-dot is-lawrence" aria-hidden="true" />
               <span>Lawrence</span>
+              {lawrenceMood && (
+                <span className="profile-mood-emoji" aria-hidden="true">
+                  {lawrenceMood}
+                </span>
+              )}
+              {pomoRunning && pomoOwner === 'private' && (
+                <span
+                  className="profile-focus-dot"
+                  title="Đang tập trung Pomodoro"
+                  aria-label="Đang tập trung Pomodoro"
+                />
+              )}
             </button>
           </div>
         ) : (

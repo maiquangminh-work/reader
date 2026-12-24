@@ -8,7 +8,7 @@
   overflow: hidden;
   background: var(--bg-desk);
   color: var(--ink-primary);
-  transition: grid-template-columns 180ms var(--ease-out);
+  transition: grid-template-columns 180ms var(--ease-out), background-color 180ms var(--ease-out), border-color 180ms var(--ease-out), color 180ms var(--ease-out);
 }
 
 .hub-shell.is-rail-collapsed {
@@ -24,6 +24,7 @@
   padding: 12px 10px;
   gap: 8px;
   overflow-y: auto;
+  transition: background-color 180ms var(--ease-out), border-color 180ms var(--ease-out), color 180ms var(--ease-out);
 }
 
 .hub-rail-header {
@@ -583,6 +584,7 @@
   border: 1px solid var(--border-light);
   border-radius: 10px;
   padding: 16px 18px;
+  transition: background-color 180ms var(--ease-out), border-color 180ms var(--ease-out), color 180ms var(--ease-out);
 }
 
 .hub-card-header {
@@ -1241,5 +1243,42 @@
     justify-content: space-between;
     margin-bottom: 6px;
     padding: 0 4px;
+  }
+}
+
+.profile-mood-emoji {
+  font-size: 12px;
+  line-height: 1;
+}
+
+.profile-focus-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--rose-accent);
+  flex-shrink: 0;
+  animation: profileFocusPulse 1.4s ease-in-out infinite;
+}
+
+@keyframes profileFocusPulse {
+  0%, 100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.45;
+    transform: scale(0.75);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hub-shell,
+  .hub-rail,
+  .hub-card {
+    transition: none;
+  }
+
+  .profile-focus-dot {
+    animation: none;
   }
 }
