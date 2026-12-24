@@ -1,0 +1,549 @@
+.aui-thinking {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-family: var(--aui-font);
+  font-weight: 500;
+  color: var(--aui-muted);
+  font-variant-numeric: tabular-nums;
+  max-width: 100%;
+}
+
+.aui-thinking.is-pill {
+  padding: 5px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--aui-border);
+  background: var(--aui-surface);
+  box-shadow: var(--aui-shadow-card);
+}
+
+.aui-thinking.is-plain {
+  padding: 0;
+  border: none;
+  background: transparent;
+}
+
+.aui-thinking.is-sm {
+  font-size: 11.5px;
+  line-height: 1.3;
+}
+
+.aui-thinking.is-md {
+  font-size: 12.5px;
+  line-height: 1.35;
+}
+
+.aui-thinking.is-done {
+  color: var(--aui-success);
+}
+
+.aui-thinking.is-done.is-pill {
+  background: var(--aui-success-soft);
+  border-color: transparent;
+}
+
+.aui-thinking-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  color: var(--aui-primary);
+}
+
+.aui-thinking.is-done .aui-thinking-icon {
+  color: var(--aui-success);
+}
+
+.aui-ray-spinner {
+  animation: auiRaySpin 900ms steps(8, end) infinite;
+  transform-origin: center center;
+}
+
+.aui-thinking-label-viewport {
+  display: inline-flex;
+  align-items: center;
+  overflow: hidden;
+  min-width: 0;
+}
+
+.aui-thinking-label {
+  display: inline-block;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  animation: auiPhaseSlide 220ms var(--aui-ease);
+}
+
+@keyframes auiRaySpin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes auiPhaseSlide {
+  from {
+    opacity: 0;
+    transform: translateY(5px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.aui-trace-card {
+  border-radius: var(--aui-radius);
+  border: 1px solid var(--aui-border);
+  background: var(--aui-surface);
+  overflow: hidden;
+  transition: border-color 140ms var(--aui-ease);
+}
+
+.aui-trace-card.is-error {
+  border-color: color-mix(in srgb, var(--aui-danger) 36%, var(--aui-border));
+}
+
+.aui-trace-head {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 9px;
+  border: none;
+  background: transparent;
+  color: var(--aui-ink);
+  text-align: left;
+  cursor: pointer;
+  font-family: var(--aui-font);
+  transition: background-color 140ms var(--aui-ease);
+}
+
+.aui-trace-head:focus-visible {
+  outline: 2px solid var(--aui-focus);
+  outline-offset: -2px;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .aui-trace-head:hover {
+    background: var(--aui-subtle);
+  }
+}
+
+.aui-trace-status {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  color: var(--aui-info);
+}
+
+.aui-trace-status.is-success {
+  color: var(--aui-success);
+}
+
+.aui-trace-status.is-error {
+  color: var(--aui-danger);
+}
+
+.aui-trace-name {
+  font-family: var(--aui-font-mono);
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--aui-ink);
+  flex-shrink: 0;
+}
+
+.aui-trace-summary {
+  flex: 1;
+  min-width: 0;
+  font-size: 11.5px;
+  color: var(--aui-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.aui-trace-duration {
+  font-family: var(--aui-font-mono);
+  font-size: 10.5px;
+  color: var(--aui-placeholder);
+  font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
+}
+
+.aui-trace-chevron {
+  color: var(--aui-placeholder);
+  flex-shrink: 0;
+  transition: transform 160ms var(--aui-ease);
+}
+
+.aui-trace-chevron.is-open {
+  transform: rotate(180deg);
+}
+
+.aui-trace-body {
+  border-top: 1px solid var(--aui-border);
+  padding: 8px 9px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  background: var(--bg-desk);
+}
+
+.aui-trace-section {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.aui-trace-section-label {
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--aui-placeholder);
+  letter-spacing: 0.02em;
+}
+
+.aui-trace-json {
+  margin: 0;
+  padding: 7px 9px;
+  border-radius: var(--aui-radius-sm);
+  border: 1px solid var(--aui-border);
+  background: var(--aui-surface);
+  color: var(--aui-ink);
+  font-family: var(--aui-font-mono);
+  font-size: 11px;
+  line-height: 1.45;
+  overflow-x: auto;
+  max-height: 180px;
+}
+
+.aui-trace-error {
+  padding: 7px 9px;
+  border-radius: var(--aui-radius-sm);
+  background: var(--aui-danger-soft);
+  color: var(--aui-danger);
+  font-size: 11.5px;
+  line-height: 1.45;
+}
+
+.aui-trace-actions {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.aui-trace-copy {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--aui-border-strong);
+  background: var(--aui-surface);
+  color: var(--aui-ink);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: transform 120ms var(--aui-ease), background-color 120ms var(--aui-ease), color 120ms var(--aui-ease);
+}
+
+.aui-trace-copy:active {
+  transform: scale(0.95);
+}
+
+.aui-trace-copy:focus-visible {
+  outline: 2px solid var(--aui-focus);
+  outline-offset: 1px;
+}
+
+.aui-trace-copy.is-copied {
+  border-color: transparent;
+  background: var(--aui-success-soft);
+  color: var(--aui-success);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .aui-trace-copy:not(.is-copied):hover {
+    background: var(--aui-subtle);
+  }
+}
+
+.aui-context-strip {
+  display: flex;
+  align-items: stretch;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--aui-border);
+  background: var(--aui-surface);
+  box-shadow: var(--aui-shadow-card);
+  flex-wrap: wrap;
+}
+
+.aui-context-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 6px;
+  min-width: 0;
+}
+
+.aui-context-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--aui-primary);
+  flex-shrink: 0;
+}
+
+.aui-context-name {
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--aui-ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.aui-context-metrics {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, auto));
+  gap: 6px;
+  flex: 1;
+  min-width: 0;
+}
+
+.aui-metric-cell {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  padding: 6px 10px;
+  border-radius: var(--aui-radius);
+  border: 1px solid var(--aui-border);
+  background: var(--bg-desk);
+  color: var(--aui-ink);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 140ms var(--aui-ease), background-color 140ms var(--aui-ease), transform 120ms var(--aui-ease);
+}
+
+.aui-metric-cell:active {
+  transform: scale(0.98);
+}
+
+.aui-metric-cell:focus-visible {
+  outline: 2px solid var(--aui-focus);
+  outline-offset: 1px;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .aui-metric-cell:hover {
+    border-color: var(--aui-border-strong);
+    background: var(--bg-surface-hover);
+  }
+}
+
+.aui-metric-label {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--aui-placeholder);
+}
+
+.aui-metric-value {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  flex-wrap: wrap;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--aui-ink);
+  font-variant-numeric: tabular-nums;
+}
+
+.aui-metric-value.is-empty {
+  color: var(--aui-warning);
+}
+
+.aui-metric-sub {
+  font-size: 10.5px;
+  font-weight: 500;
+  color: var(--aui-muted);
+}
+
+.ailab-model-form {
+  margin-top: 12px;
+}
+
+.ailab-form-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 14px;
+}
+
+.ailab-field-tight {
+  margin-bottom: 0;
+}
+
+.ailab-section-heading {
+  margin-bottom: 10px;
+}
+
+.ailab-msg-text {
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--aui-ink);
+}
+
+.ailab-msg-muted {
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--aui-muted);
+}
+
+.ailab-fix-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.ailab-fix-save {
+  padding: 4px 10px;
+  font-size: 11.5px;
+}
+
+.ailab-dataset-controls {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+  align-items: center;
+  margin-bottom: 12px;
+}
+
+.ailab-label-select {
+  max-width: 180px;
+}
+
+.ailab-file-input {
+  display: none;
+}
+
+.ailab-waveform-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 12px;
+  margin-bottom: 12px;
+  border-radius: var(--aui-radius);
+  border: 1px solid var(--danger-border);
+  background: var(--aui-danger-soft);
+  color: var(--aui-danger);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.ailab-status-row {
+  margin-bottom: 10px;
+}
+
+.ailab-status-note {
+  margin: 0 0 10px;
+}
+
+.ailab-empty-note {
+  margin: 0;
+}
+
+.ailab-filter-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+
+.ailab-filter-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--aui-border);
+  background: var(--bg-desk);
+  color: var(--aui-muted);
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  font-variant-numeric: tabular-nums;
+  transition: border-color 140ms var(--aui-ease), background-color 140ms var(--aui-ease), color 140ms var(--aui-ease), transform 120ms var(--aui-ease);
+}
+
+.ailab-filter-pill:active {
+  transform: scale(0.96);
+}
+
+.ailab-filter-pill:focus-visible {
+  outline: 2px solid var(--aui-focus);
+  outline-offset: 1px;
+}
+
+.ailab-filter-pill.is-active {
+  border-color: var(--rose-border);
+  background: var(--rose-soft);
+  color: var(--aui-ink);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .ailab-filter-pill:not(.is-active):hover {
+    border-color: var(--aui-border-strong);
+    color: var(--aui-ink);
+  }
+}
+
+.ailab-sample-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.ailab-turn-traces {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin-bottom: 7px;
+}
+
+.ailab-turn-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 5px;
+}
+
+@media (max-width: 960px) {
+  .aui-context-metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    width: 100%;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .aui-ray-spinner,
+  .aui-thinking-label {
+    animation: none;
+  }
+
+  .aui-trace-card,
+  .aui-trace-head,
+  .aui-trace-chevron,
+  .aui-trace-copy,
+  .aui-metric-cell,
+  .ailab-filter-pill {
+    transition: none;
+  }
+}
