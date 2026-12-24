@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   BookOpen,
@@ -68,7 +68,17 @@ export function TasksPage() {
     dx: number;
     locked: 'x' | 'y' | null;
   } | null>(null);
+  const swipeRef = useRef<typeof swipeState>(null);
+  const toastTimerRef = useRef<number | null>(null);
   const [swipeToast, setSwipeToast] = useState<string | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current !== null) {
+        window.clearTimeout(toastTimerRef.current);
+      }
+    };
+  }, []);
 
   const today = getLocalTodayKey();
 
@@ -125,39 +135,45 @@ export function TasksPage() {
     });
   };
 
-  const handleTouchStart = (id: string, e: React.TouchEvent) => {
+  const handleTouchStart = (task: (typeof tasks)[number], e: React.TouchEvent) => {
+    if (task.status === 'done') return;
+    const target = e.target as HTMLElement | null;
+    if (target?.closest('input, textarea, select, button, a')) return;
     const touch = e.touches[0];
     if (!touch) return;
-    setSwipeState({
-      id,
+    const state = {
+      id: task.id,
       startX: touch.clientX,
       startY: touch.clientY,
       dx: 0,
-      locked: null,
-    });
+      locked: null as 'x' | 'y' | null,
+    };
+    swipeRef.current = state;
+    setSwipeState(state);
   };
 
   const handleTouchMove = (id: string, e: React.TouchEvent) => {
-    setSwipeState((prev) => {
-      if (!prev || prev.id !== id) return prev;
-      const touch = e.touches[0];
-      if (!touch) return prev;
-      const rawDx = touch.clientX - prev.startX;
-      const rawDy = touch.clientY - prev.startY;
-      let locked = prev.locked;
-      if (!locked && (Math.abs(rawDx) > 8 || Math.abs(rawDy) > 8)) {
-        locked = Math.abs(rawDx) > Math.abs(rawDy) * 1.3 ? 'x' : 'y';
-      }
-      if (locked !== 'x') {
-        return { ...prev, locked, dx: 0 };
-      }
-      const clampedDx = Math.max(-110, Math.min(110, rawDx));
-      return { ...prev, locked: 'x', dx: clampedDx };
-    });
+    const prev = swipeRef.current;
+    if (!prev || prev.id !== id) return;
+    const touch = e.touches[0];
+    if (!touch) return;
+    const rawDx = touch.clientX - prev.startX;
+    const rawDy = touch.clientY - prev.startY;
+    let locked = prev.locked;
+    if (!locked && (Math.abs(rawDx) > 8 || Math.abs(rawDy) > 8)) {
+      locked = Math.abs(rawDx) > Math.abs(rawDy) * 1.3 ? 'x' : 'y';
+    }
+    const next =
+      locked !== 'x'
+        ? { ...prev, locked, dx: 0 }
+        : { ...prev, locked: 'x' as const, dx: Math.max(-110, Math.min(110, rawDx)) };
+    swipeRef.current = next;
+    setSwipeState(next);
   };
 
   const handleTouchEnd = (taskId: string) => {
-    const current = swipeState;
+    const current = swipeRef.current;
+    swipeRef.current = null;
     setSwipeState(null);
     if (!current || current.id !== taskId || current.locked !== 'x') return;
     if (current.dx >= 72) {
@@ -168,7 +184,13 @@ export function TasksPage() {
       void deferTaskToTomorrow(taskId).then((nextDate) => {
         if (!nextDate) return;
         setSwipeToast('Đã dời sang ngày mai');
-        window.setTimeout(() => setSwipeToast(null), 2000);
+        if (toastTimerRef.current !== null) {
+          window.clearTimeout(toastTimerRef.current);
+        }
+        toastTimerRef.current = window.setTimeout(() => {
+          toastTimerRef.current = null;
+          setSwipeToast(null);
+        }, 2000);
       });
     }
   };
@@ -303,52 +325,7 @@ export function TasksPage() {
               const activeSwipe = swipeState?.id === task.id ? swipeState.dx : 0;
 
               return (
-                <article
-                  key={task.id}
-                  draggable={isOpenTask}
-                  onDragStart={(e) => {
-                    if (!isOpenTask) return;
-                    setDraggedTaskId(task.id);
-                    e.dataTransfer.effectAllowed = 'move';
-                    e.dataTransfer.setData('text/plain', task.id);
-                  }}
-                  onDragOver={(e) => {
-                    if (!isOpenTask || !draggedTaskId || draggedTaskId === task.id) return;
-                    e.preventDefault();
-                    e.dataTransfer.dropEffect = 'move';
-                    setDragOverTaskId(task.id);
-                  }}
-                  onDragLeave={() => {
-                    if (dragOverTaskId === task.id) setDragOverTaskId(null);
-                  }}
-                  onDrop={(e) => {
-                    if (!isOpenTask) return;
-                    e.preventDefault();
-                    const sourceId = draggedTaskId || e.dataTransfer.getData('text/plain');
-                    setDragOverTaskId(null);
-                    setDraggedTaskId(null);
-                    if (sourceId && sourceId !== task.id) {
-                      triggerHaptic(12);
-                      void reorderTasks(sourceId, task.id);
-                    }
-                  }}
-                  onDragEnd={() => {
-                    setDraggedTaskId(null);
-                    setDragOverTaskId(null);
-                  }}
-                  onTouchStart={(e) => handleTouchStart(task.id, e)}
-                  onTouchMove={(e) => handleTouchMove(task.id, e)}
-                  onTouchEnd={() => handleTouchEnd(task.id)}
-                  onTouchCancel={() => setSwipeState(null)}
-                  className={`task-card ${task.status === 'done' ? 'is-done' : ''} ${
-                    dragOverTaskId === task.id ? 'is-drag-over' : ''
-                  } ${draggedTaskId === task.id ? 'is-dragging' : ''}`}
-                  style={
-                    activeSwipe !== 0
-                      ? { transform: `translate3d(${activeSwipe}px, 0, 0)` }
-                      : undefined
-                  }
-                >
+                <div key={task.id} className="task-swipe-shell">
                   {activeSwipe > 50 && (
                     <span className="task-swipe-hint is-left" aria-hidden="true">
                       Hoàn thành
@@ -359,6 +336,55 @@ export function TasksPage() {
                       Dời ngày mai
                     </span>
                   )}
+                  <article
+                    draggable={isOpenTask && !isExpanded}
+                    onDragStart={(e) => {
+                      if (!isOpenTask || isExpanded) return;
+                      setDraggedTaskId(task.id);
+                      e.dataTransfer.effectAllowed = 'move';
+                      e.dataTransfer.setData('text/plain', task.id);
+                    }}
+                    onDragOver={(e) => {
+                      if (!isOpenTask || !draggedTaskId || draggedTaskId === task.id) return;
+                      e.preventDefault();
+                      e.dataTransfer.dropEffect = 'move';
+                      setDragOverTaskId(task.id);
+                    }}
+                    onDragLeave={(e) => {
+                      if (e.currentTarget.contains(e.relatedTarget as Node | null)) return;
+                      if (dragOverTaskId === task.id) setDragOverTaskId(null);
+                    }}
+                    onDrop={(e) => {
+                      if (!isOpenTask) return;
+                      e.preventDefault();
+                      const sourceId = draggedTaskId || e.dataTransfer.getData('text/plain');
+                      setDragOverTaskId(null);
+                      setDraggedTaskId(null);
+                      if (sourceId && sourceId !== task.id) {
+                        triggerHaptic(12);
+                        void reorderTasks(sourceId, task.id);
+                      }
+                    }}
+                    onDragEnd={() => {
+                      setDraggedTaskId(null);
+                      setDragOverTaskId(null);
+                    }}
+                    onTouchStart={(e) => handleTouchStart(task, e)}
+                    onTouchMove={(e) => handleTouchMove(task.id, e)}
+                    onTouchEnd={() => handleTouchEnd(task.id)}
+                    onTouchCancel={() => {
+                      swipeRef.current = null;
+                      setSwipeState(null);
+                    }}
+                    className={`task-card ${task.status === 'done' ? 'is-done' : ''} ${
+                      dragOverTaskId === task.id ? 'is-drag-over' : ''
+                    } ${draggedTaskId === task.id ? 'is-dragging' : ''}`}
+                    style={
+                      activeSwipe !== 0
+                        ? { transform: `translate3d(${activeSwipe}px, 0, 0)` }
+                        : undefined
+                    }
+                  >
                   <div className="task-row">
                     {isOpenTask && (
                       <span
@@ -614,6 +640,7 @@ export function TasksPage() {
                   )}
                   </AnimatePresence>
                 </article>
+                </div>
               );
             })
           )}

@@ -227,7 +227,7 @@
   border-radius: 999px;
   border: 1px solid var(--rose-border);
   background: var(--bg-surface);
-  color: var(--rose-accent);
+  color: var(--ink-primary);
   font-size: 12px;
   font-weight: 600;
   cursor: pointer;

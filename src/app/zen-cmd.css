@@ -60,7 +60,8 @@
 
 .zen-mode-pills button.is-active {
   background: var(--rose-soft);
-  color: var(--rose-accent);
+  color: var(--ink-primary);
+  box-shadow: inset 0 0 0 1px var(--rose-border);
 }
 
 .zen-ring-wrap {
@@ -172,7 +173,8 @@
 
 .zen-ambient-bar button.is-active {
   background: var(--rose-soft);
-  color: var(--rose-accent);
+  color: var(--ink-primary);
+  box-shadow: inset 0 0 0 1px var(--rose-border);
 }
 
 .cmd-item.is-selected {

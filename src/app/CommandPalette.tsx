@@ -230,7 +230,7 @@ export function CommandPalette() {
     }
 
     for (const habit of habits) {
-      if (q && habit.title.toLowerCase().includes(q)) {
+      if (q && habit.visibility === activeProfile && habit.title.toLowerCase().includes(q)) {
         list.push({
           id: `habit-${habit.id}`,
           label: habit.title,
@@ -366,14 +366,16 @@ export function CommandPalette() {
     togglePomoRunning,
   ]);
 
+  const safeActiveIndex = items.length === 0 ? 0 : Math.min(activeIndex, items.length - 1);
+
   useEffect(() => {
-    const el = itemRefs.current[activeIndex];
+    const el = itemRefs.current[safeActiveIndex];
     if (el) {
       el.scrollIntoView({ block: 'nearest' });
     }
-  }, [activeIndex, items.length]);
+  }, [safeActiveIndex, items.length]);
 
-  const handleInputKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+  const handleModalKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
     if (e.key === 'ArrowDown') {
       e.preventDefault();
       setActiveIndex((prev) =>
@@ -384,9 +386,9 @@ export function CommandPalette() {
       setActiveIndex((prev) =>
         items.length === 0 ? 0 : (prev - 1 + items.length) % items.length
       );
-    } else if (e.key === 'Enter') {
+    } else if (e.key === 'Enter' && e.target === inputRef.current) {
       e.preventDefault();
-      const target = items[activeIndex];
+      const target = items[safeActiveIndex];
       if (target) target.run();
     }
   };
@@ -401,7 +403,11 @@ export function CommandPalette() {
       aria-label="Tìm nhanh và chuyển mục"
       onClick={() => setOpen(false)}
     >
-      <div className="cmd-modal" onClick={(e) => e.stopPropagation()}>
+      <div
+        className="cmd-modal"
+        onClick={(e) => e.stopPropagation()}
+        onKeyDown={handleModalKeyDown}
+      >
         <div className="cmd-input-row">
           <Search size={16} />
           <input
@@ -409,12 +415,11 @@ export function CommandPalette() {
             type="text"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            onKeyDown={handleInputKeyDown}
             placeholder="Đi tới mục, gõ 'thêm ...' để tạo việc, tìm tài liệu..."
           />
           <span className="hub-kbd">ESC</span>
         </div>
-        <div className="cmd-list">
+        <div className="cmd-list" role="listbox">
           {items.length === 0 ? (
             <p className="muted-note">Không tìm thấy kết quả phù hợp.</p>
           ) : (
@@ -425,7 +430,9 @@ export function CommandPalette() {
                   itemRefs.current[idx] = el;
                 }}
                 type="button"
-                className={`cmd-item ${idx === activeIndex ? 'is-selected' : ''}`}
+                role="option"
+                aria-selected={idx === safeActiveIndex}
+                className={`cmd-item ${idx === safeActiveIndex ? 'is-selected' : ''}`}
                 onMouseEnter={() => setActiveIndex(idx)}
                 onClick={item.run}
               >

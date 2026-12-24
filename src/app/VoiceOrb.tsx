@@ -84,29 +84,30 @@ function shiftEventTime(
   };
 }
 
-function setEventStartKeepingDuration(
-  oldStart: string,
-  oldEnd: string,
-  newStart: string
-): { startTime: string; endTime: string } {
-  const toMin = (t: string) => {
-    const [h, m] = t.split(':').map((v) => Number.parseInt(v, 10));
-    if (Number.isNaN(h) || Number.isNaN(m)) return 9 * 60;
-    return h * 60 + m;
+  const setEventStartKeepingDuration = (
+    oldStart: string,
+    oldEnd: string,
+    newStart: string
+  ): { startTime: string; endTime: string } => {
+    const toMin = (t: string) => {
+      const [h, m] = t.split(':').map((v) => Number.parseInt(v, 10));
+      if (Number.isNaN(h) || Number.isNaN(m)) return 9 * 60;
+      return h * 60 + m;
+    };
+    const toStr = (total: number) => {
+      const clamped = Math.max(0, Math.min(23 * 60 + 59, total));
+      return `${String(Math.floor(clamped / 60)).padStart(2, '0')}:${String(
+        clamped % 60
+      ).padStart(2, '0')}`;
+    };
+    const duration = Math.max(30, toMin(oldEnd) - toMin(oldStart));
+    const nextStart = Math.max(0, Math.min(23 * 60 + 59, toMin(newStart)));
+    const nextEnd = Math.min(23 * 60 + 59, nextStart + duration);
+    return {
+      startTime: toStr(nextStart),
+      endTime: toStr(Math.max(nextStart, nextEnd)),
+    };
   };
-  const toStr = (total: number) => {
-    const clamped = Math.max(0, Math.min(23 * 60 + 59, total));
-    return `${String(Math.floor(clamped / 60)).padStart(2, '0')}:${String(
-      clamped % 60
-    ).padStart(2, '0')}`;
-  };
-  const duration = Math.max(30, toMin(oldEnd) - toMin(oldStart));
-  const nextStart = Math.max(0, Math.min(23 * 60 + 59 - duration, toMin(newStart)));
-  return {
-    startTime: toStr(nextStart),
-    endTime: toStr(nextStart + duration),
-  };
-}
 
 function speakVietnamese(text: string): void {
   if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
@@ -152,6 +153,7 @@ export function VoiceOrb() {
   const chunksRef = useRef<Blob[]>([]);
   const endRef = useRef<HTMLDivElement | null>(null);
   const intentHandledRef = useRef<string>('');
+  const mountedRef = useRef(true);
 
   const waveBars = useAudioWaveform(activeStream, isRecording, 7);
 
@@ -193,7 +195,9 @@ export function VoiceOrb() {
   }, [isOpen, voiceAutoListen, voicePrompt]);
 
   useEffect(() => {
+    mountedRef.current = true;
     return () => {
+      mountedRef.current = false;
       streamRef.current?.getTracks().forEach((t) => t.stop());
       if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
         window.speechSynthesis.cancel();
@@ -247,41 +251,40 @@ export function VoiceOrb() {
     );
   };
 
-  const handleToggleActionOwner = (turn: VoiceTurn) => {
+  const handleToggleActionOwner = async (turn: VoiceTurn) => {
     const applied = turn.appliedAction;
     if (!applied) return;
     const nextVis: VisibilityMode =
       applied.visibility === 'shared' ? 'private' : 'shared';
     triggerHaptic(10);
     if (applied.kind === 'task') {
-      void useTasksStore.getState().updateTask(applied.id, { visibility: nextVis });
-      patchAppliedAction(turn.id, { ...applied, visibility: nextVis });
+      await useTasksStore.getState().updateTask(applied.id, { visibility: nextVis });
     } else {
-      void useCalendarStore
+      await useCalendarStore
         .getState()
         .updateEvent(applied.id, { visibility: nextVis });
-      patchAppliedAction(turn.id, { ...applied, visibility: nextVis });
     }
+    patchAppliedAction(turn.id, { ...applied, visibility: nextVis });
   };
 
-  const handleTaskDateTweak = (turn: VoiceTurn, dueDate: string) => {
+  const handleTaskDateTweak = async (turn: VoiceTurn, dueDate: string) => {
     const applied = turn.appliedAction;
     if (!applied || applied.kind !== 'task') return;
     triggerHaptic(10);
-    void useTasksStore.getState().updateTask(applied.id, { dueDate, status: 'todo' });
+    await useTasksStore.getState().updateTask(applied.id, { dueDate, status: 'todo' });
     patchAppliedAction(turn.id, { ...applied, dueDate });
   };
 
-  const handleEventShift = (turn: VoiceTurn, deltaMin: number) => {
+  const handleEventShift = async (turn: VoiceTurn, deltaMin: number) => {
     const applied = turn.appliedAction;
     if (!applied || applied.kind !== 'event') return;
     const next = shiftEventTime(applied.startTime, applied.endTime, deltaMin);
     triggerHaptic(10);
-    void useCalendarStore.getState().updateEvent(applied.id, next);
+    await useCalendarStore.getState().updateEvent(applied.id, next);
     patchAppliedAction(turn.id, { ...applied, ...next });
   };
 
-  const handleEventStartInput = (turn: VoiceTurn, newStart: string) => {
+  const handleEventStartInput = async (turn: VoiceTurn, newStart: string) => {
     const applied = turn.appliedAction;
     if (!applied || applied.kind !== 'event' || !newStart) return;
     const next = setEventStartKeepingDuration(
@@ -289,7 +292,7 @@ export function VoiceOrb() {
       applied.endTime,
       newStart
     );
-    void useCalendarStore.getState().updateEvent(applied.id, next);
+    await useCalendarStore.getState().updateEvent(applied.id, next);
     patchAppliedAction(turn.id, { ...applied, ...next });
   };
 
@@ -385,6 +388,10 @@ export function VoiceOrb() {
 
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      if (!mountedRef.current) {
+        stream.getTracks().forEach((t) => t.stop());
+        return;
+      }
       streamRef.current = stream;
       setActiveStream(stream);
       chunksRef.current = [];
@@ -608,9 +615,10 @@ export function VoiceOrb() {
                               <input
                                 type="time"
                                 className="voice-ic-time"
+                                aria-label="Giờ bắt đầu"
                                 value={turn.appliedAction.startTime}
                                 onChange={(e) =>
-                                  handleEventStartInput(turn, e.target.value)
+                                  void handleEventStartInput(turn, e.target.value)
                                 }
                               />
                             </>

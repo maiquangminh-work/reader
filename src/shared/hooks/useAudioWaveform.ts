@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { getAudioContextCtor } from '../utils/ambientAudio.ts';
 
 function buildFlatBars(bars: number): number[] {
   return Array.from({ length: bars }, () => 0.16);
@@ -10,43 +11,67 @@ export function useAudioWaveform(
   bars = 7
 ): number[] {
   const [levels, setLevels] = useState<number[]>(() => buildFlatBars(bars));
+  const lastRef = useRef<number[]>(buildFlatBars(bars));
 
   useEffect(() => {
     if (!active || !stream || typeof window === 'undefined') {
-      setLevels(buildFlatBars(bars));
+      const flat = buildFlatBars(bars);
+      lastRef.current = flat;
+      setLevels(flat);
       return;
     }
 
-    const AudioCtx =
-      window.AudioContext ||
-      (window as unknown as { webkitAudioContext?: typeof AudioContext })
-        .webkitAudioContext;
+    const AudioCtx = getAudioContextCtor();
     if (!AudioCtx) return;
 
-    const ctx = new AudioCtx();
-    const source = ctx.createMediaStreamSource(stream);
-    const analyser = ctx.createAnalyser();
-    analyser.fftSize = 64;
-    analyser.smoothingTimeConstant = 0.72;
-    source.connect(analyser);
-
-    const data = new Uint8Array(analyser.frequencyBinCount);
+    let ctx: AudioContext | null = null;
+    let source: MediaStreamAudioSourceNode | null = null;
+    let analyser: AnalyserNode | null = null;
     let rafId = 0;
 
-    const sample = () => {
-      analyser.getByteFrequencyData(data);
-      const bucketSize = Math.max(1, Math.floor((data.length * 0.75) / bars));
-      const next: number[] = [];
-      for (let i = 0; i < bars; i++) {
-        let sum = 0;
-        const start = i * bucketSize;
-        for (let j = 0; j < bucketSize; j++) {
-          sum += data[start + j] ?? 0;
-        }
-        const avg = sum / (bucketSize * 255);
-        next.push(Math.min(1, Math.max(0.16, avg * 1.45 + 0.12)));
+    try {
+      ctx = new AudioCtx();
+      source = ctx.createMediaStreamSource(stream);
+      analyser = ctx.createAnalyser();
+      analyser.fftSize = 64;
+      analyser.smoothingTimeConstant = 0.72;
+      source.connect(analyser);
+    } catch {
+      if (ctx) {
+        void ctx.close().catch(() => {});
       }
-      setLevels(next);
+      return;
+    }
+
+    const activeAnalyser = analyser;
+    const data = new Uint8Array(activeAnalyser.frequencyBinCount);
+    let lastEmit = 0;
+
+    const sample = (now: number) => {
+      if (now - lastEmit >= 50) {
+        lastEmit = now;
+        activeAnalyser.getByteFrequencyData(data);
+        const bucketSize = Math.max(1, Math.floor((data.length * 0.75) / bars));
+        const next: number[] = [];
+        let changed = false;
+        for (let i = 0; i < bars; i++) {
+          let sum = 0;
+          const start = i * bucketSize;
+          for (let j = 0; j < bucketSize; j++) {
+            sum += data[start + j] ?? 0;
+          }
+          const avg = sum / (bucketSize * 255);
+          const value = Math.round(Math.min(1, Math.max(0.16, avg * 1.45 + 0.12)) * 100) / 100;
+          if (Math.abs(value - (lastRef.current[i] ?? 0.16)) >= 0.04) {
+            changed = true;
+          }
+          next.push(value);
+        }
+        if (changed) {
+          lastRef.current = next;
+          setLevels(next);
+        }
+      }
       rafId = window.requestAnimationFrame(sample);
     };
 
@@ -55,12 +80,13 @@ export function useAudioWaveform(
     return () => {
       window.cancelAnimationFrame(rafId);
       try {
-        source.disconnect();
-        analyser.disconnect();
+        source?.disconnect();
+        analyser?.disconnect();
       } catch {
-        void 0;
       }
-      void ctx.close().catch(() => {});
+      if (ctx) {
+        void ctx.close().catch(() => {});
+      }
     };
   }, [stream, active, bars]);
 

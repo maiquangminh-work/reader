@@ -199,9 +199,17 @@ export const useAppStore = create<AppPreferencesState>()(
         if (!state.coupleMoods || typeof state.coupleMoods !== 'object') {
           state.coupleMoods = { shared: null, private: null };
         } else {
+          const isValidMood = (m: CoupleDailyMood | null | undefined): m is CoupleDailyMood =>
+            Boolean(
+              m &&
+                typeof m.dateKey === 'string' &&
+                Number.isInteger(m.mood) &&
+                m.mood >= 1 &&
+                m.mood <= 5
+            );
           state.coupleMoods = {
-            shared: state.coupleMoods.shared ?? null,
-            private: state.coupleMoods.private ?? null,
+            shared: isValidMood(state.coupleMoods.shared) ? state.coupleMoods.shared : null,
+            private: isValidMood(state.coupleMoods.private) ? state.coupleMoods.private : null,
           };
         }
       },

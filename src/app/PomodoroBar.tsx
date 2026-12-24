@@ -1,4 +1,4 @@
-import { useEffect, useMemo } from 'react';
+import { useEffect, useMemo, useRef } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   Maximize2,
@@ -18,7 +18,10 @@ import {
   type AmbientSoundId,
   type PomodoroMode,
 } from '../shared/store/usePomodoroStore.ts';
-import { ambientAudioController } from '../shared/utils/ambientAudio.ts';
+import {
+  ambientAudioController,
+  getAudioContextCtor,
+} from '../shared/utils/ambientAudio.ts';
 import {
   getLocalTodayKey,
   useTasksStore,
@@ -26,12 +29,9 @@ import {
 import './zen-cmd.css';
 
 function playChime(): void {
+  const AudioCtx = getAudioContextCtor();
+  if (!AudioCtx) return;
   try {
-    const AudioCtx =
-      window.AudioContext ||
-      (window as unknown as { webkitAudioContext: typeof AudioContext })
-        .webkitAudioContext;
-    if (!AudioCtx) return;
     const ctx = new AudioCtx();
     const osc = ctx.createOscillator();
     const gain = ctx.createGain();
@@ -42,10 +42,12 @@ function playChime(): void {
     gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.5);
     osc.connect(gain);
     gain.connect(ctx.destination);
+    osc.onended = () => {
+      void ctx.close().catch(() => {});
+    };
     osc.start();
     osc.stop(ctx.currentTime + 0.52);
   } catch {
-    void 0;
   }
 }
 
@@ -93,6 +95,18 @@ export function PomodoroBar() {
   const clearTask = usePomodoroStore((s) => s.clearTask);
 
   const todayKey = getLocalTodayKey();
+  const zenCloseRef = useRef<HTMLButtonElement | null>(null);
+  const prevFocusRef = useRef<HTMLElement | null>(null);
+
+  useEffect(() => {
+    if (isZenOpen) {
+      prevFocusRef.current = document.activeElement as HTMLElement | null;
+      window.setTimeout(() => zenCloseRef.current?.focus(), 0);
+    } else if (prevFocusRef.current) {
+      prevFocusRef.current.focus();
+      prevFocusRef.current = null;
+    }
+  }, [isZenOpen]);
   const todayOpenTasks = useMemo(
     () =>
       tasks.filter(
@@ -252,6 +266,7 @@ export function PomodoroBar() {
             transition={{ duration: 0.22, ease: [0.23, 1, 0.32, 1] }}
           >
             <button
+              ref={zenCloseRef}
               type="button"
               className="zen-close-btn"
               onClick={() => setZenOpen(false)}
@@ -281,6 +296,7 @@ export function PomodoroBar() {
                   <button
                     key={m.id}
                     type="button"
+                    aria-pressed={mode === m.id}
                     className={mode === m.id ? 'is-active' : ''}
                     onClick={() => switchMode(m.id)}
                   >
@@ -290,7 +306,7 @@ export function PomodoroBar() {
               </div>
 
               <div className="zen-ring-wrap">
-                <svg className="zen-ring-svg" viewBox="0 0 260 260">
+                <svg className="zen-ring-svg" viewBox="0 0 260 260" aria-hidden="true">
                   <circle
                     className="zen-ring-track"
                     cx="130"
@@ -325,6 +341,7 @@ export function PomodoroBar() {
                 ) : (
                   <select
                     className="zen-task-select"
+                    aria-label="Chọn việc tập trung"
                     value={activeTaskId ?? ''}
                     onChange={(e) => {
                       const picked = todayOpenTasks.find(
@@ -371,6 +388,7 @@ export function PomodoroBar() {
                   <button
                     key={opt.id}
                     type="button"
+                    aria-pressed={ambientSound === opt.id}
                     className={ambientSound === opt.id ? 'is-active' : ''}
                     onClick={() => setAmbientSound(opt.id)}
                   >

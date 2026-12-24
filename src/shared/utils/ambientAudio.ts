@@ -1,5 +1,11 @@
 import type { AmbientSoundId } from '../store/usePomodoroStore.ts';
 
+export function getAudioContextCtor(): typeof AudioContext | null {
+  if (typeof window === 'undefined') return null;
+  const win = window as typeof window & { webkitAudioContext?: typeof AudioContext };
+  return win.AudioContext ?? win.webkitAudioContext ?? null;
+}
+
 export function triggerHaptic(durationMs = 16): void {
   if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
     navigator.vibrate(durationMs);
@@ -27,11 +33,7 @@ class AmbientAudioController {
     }
 
     this.disposeNodesImmediate();
-    if (typeof window === 'undefined') return;
-    const AudioCtx =
-      window.AudioContext ||
-      (window as unknown as { webkitAudioContext?: typeof AudioContext })
-        .webkitAudioContext;
+    const AudioCtx = getAudioContextCtor();
     if (!AudioCtx) return;
 
     const ctx = new AudioCtx();
@@ -85,6 +87,9 @@ class AmbientAudioController {
 
     gain.connect(ctx.destination);
     source.start();
+    if (ctx.state === 'suspended') {
+      void ctx.resume().catch(() => {});
+    }
 
     this.ctx = ctx;
     this.source = source;
@@ -131,7 +136,6 @@ class AmbientAudioController {
         this.source.stop();
         this.source.disconnect();
       } catch {
-        this.source = null;
       }
       this.source = null;
     }
@@ -139,7 +143,6 @@ class AmbientAudioController {
       try {
         this.gainNode.disconnect();
       } catch {
-        this.gainNode = null;
       }
       this.gainNode = null;
     }

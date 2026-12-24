@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   addDays,
@@ -104,6 +104,7 @@ export function CalendarPage() {
     eventId: string;
     endMinutes: number;
   } | null>(null);
+  const didResizeRef = useRef(false);
   const [resizeState, setResizeState] = useState<{
     eventId: string;
     startY: number;
@@ -259,7 +260,10 @@ export function CalendarPage() {
     setResizePreview({ eventId: resizeState.eventId, endMinutes: nextEnd });
   };
 
-  const handleResizePointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+  const finishResize = (
+    e: React.PointerEvent<HTMLDivElement>,
+    commit: boolean
+  ) => {
     if (!resizeState) return;
     e.stopPropagation();
     if (e.currentTarget.hasPointerCapture(e.pointerId)) {
@@ -272,7 +276,21 @@ export function CalendarPage() {
     const eventId = resizeState.eventId;
     setResizeState(null);
     setResizePreview(null);
-    void updateEvent(eventId, { endTime: minutesToTime(finalEnd) });
+    if (commit) {
+      didResizeRef.current = true;
+      window.setTimeout(() => {
+        didResizeRef.current = false;
+      }, 220);
+      void updateEvent(eventId, { endTime: minutesToTime(finalEnd) });
+    }
+  };
+
+  const handleResizePointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    finishResize(e, true);
+  };
+
+  const handleResizePointerCancel = (e: React.PointerEvent<HTMLDivElement>) => {
+    finishResize(e, false);
   };
 
   const openEditEvent = (evt: HubCalendarEventRecord) => {
@@ -615,7 +633,8 @@ export function CalendarPage() {
                             setDropTargetKey(slotKey);
                           }
                         }}
-                        onDragLeave={() => {
+                        onDragLeave={(e) => {
+                          if (e.currentTarget.contains(e.relatedTarget as Node | null)) return;
                           if (dropTargetKey === slotKey) setDropTargetKey(null);
                         }}
                         onDrop={(e) => void handleDateDrop(e, cursorKey, hour)}
@@ -627,58 +646,100 @@ export function CalendarPage() {
                   })}
 
                   <div className="cal-timed-layer">
-                    {dayTimedEvents.map((evt) => {
-                      const rawStart = timeToMinutes(evt.startTime);
-                      const effectiveEnd =
-                        resizePreview?.eventId === evt.id
-                          ? resizePreview.endMinutes
-                          : timeToMinutes(evt.endTime);
-                      const clampedStart = Math.max(DAY_START_MIN, rawStart);
-                      const durationMin = Math.max(30, effectiveEnd - rawStart);
-                      const topPx = ((clampedStart - DAY_START_MIN) / 60) * HOUR_HEIGHT;
-                      const heightPx = Math.max(26, (durationMin / 60) * HOUR_HEIGHT);
-                      const displayEnd = minutesToTime(effectiveEnd);
+                    {(() => {
+                      const positioned = dayTimedEvents
+                        .map((evt) => {
+                          const rawStart = timeToMinutes(evt.startTime);
+                          const effectiveEnd =
+                            resizePreview?.eventId === evt.id
+                              ? resizePreview.endMinutes
+                              : timeToMinutes(evt.endTime);
+                          if (effectiveEnd <= DAY_START_MIN) return null;
+                          const visibleStart = Math.max(DAY_START_MIN, rawStart);
+                          const visibleDuration = Math.max(30, effectiveEnd - visibleStart);
+                          return {
+                            evt,
+                            visibleStart,
+                            visibleEnd: visibleStart + visibleDuration,
+                            visibleDuration,
+                            effectiveEnd,
+                          };
+                        })
+                        .filter((item): item is NonNullable<typeof item> => item !== null)
+                        .sort((a, b) => a.visibleStart - b.visibleStart || b.visibleEnd - a.visibleEnd);
 
-                      return (
-                        <div
-                          key={evt.id}
-                          draggable={resizeState === null}
-                          onDragStart={(e) => {
-                            if (resizeState !== null) {
-                              e.preventDefault();
-                              return;
-                            }
-                            e.stopPropagation();
-                            e.dataTransfer.setData(EVENT_MIME, evt.id);
-                            e.dataTransfer.effectAllowed = 'move';
-                          }}
-                          className={`cal-timed-event color-${evt.color}`}
-                          style={{ top: `${topPx}px`, height: `${heightPx}px` }}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            openEditEvent(evt);
-                          }}
-                        >
-                          <div className="cal-timed-event-head">
-                            <span className="cal-timed-title">{evt.title}</span>
-                            <span className="cal-timed-time">
-                              {evt.startTime} – {displayEnd}
-                            </span>
-                          </div>
-                          {evt.description && heightPx >= 50 && (
-                            <div className="cal-timed-desc">{evt.description}</div>
-                          )}
+                      const colEnds: number[] = [];
+                      const laidOut = positioned.map((item) => {
+                        let col = colEnds.findIndex((end) => end <= item.visibleStart);
+                        if (col === -1) {
+                          col = colEnds.length;
+                          colEnds.push(item.visibleEnd);
+                        } else {
+                          colEnds[col] = item.visibleEnd;
+                        }
+                        return { ...item, col };
+                      });
+                      const totalCols = Math.max(1, colEnds.length);
+
+                      return laidOut.map(({ evt, visibleStart, visibleDuration, effectiveEnd, col }) => {
+                        const topPx = ((visibleStart - DAY_START_MIN) / 60) * HOUR_HEIGHT;
+                        const heightPx = Math.max(26, (visibleDuration / 60) * HOUR_HEIGHT);
+                        const displayEnd = minutesToTime(effectiveEnd);
+                        const colWidth = 100 / totalCols;
+
+                        return (
                           <div
-                            className="cal-resize-handle"
-                            onPointerDown={(e) => handleResizePointerDown(e, evt)}
-                            onPointerMove={handleResizePointerMove}
-                            onPointerUp={handleResizePointerUp}
-                            onClick={(e) => e.stopPropagation()}
-                            title="Kéo để đổi thời lượng"
-                          />
-                        </div>
-                      );
-                    })}
+                            key={evt.id}
+                            draggable={resizeState === null}
+                            onDragStart={(e) => {
+                              if (resizeState !== null) {
+                                e.preventDefault();
+                                return;
+                              }
+                              e.stopPropagation();
+                              e.dataTransfer.setData(EVENT_MIME, evt.id);
+                              e.dataTransfer.effectAllowed = 'move';
+                            }}
+                            className={`cal-timed-event color-${evt.color}`}
+                            style={{
+                              top: `${topPx}px`,
+                              height: `${heightPx}px`,
+                              left: `calc(${col * colWidth}% + 2px)`,
+                              width: `calc(${colWidth}% - 4px)`,
+                              right: 'auto',
+                            }}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              if (didResizeRef.current) return;
+                              openEditEvent(evt);
+                            }}
+                          >
+                            <div className="cal-timed-event-head">
+                              <span className="cal-timed-title">{evt.title}</span>
+                              <span className="cal-timed-time">
+                                {evt.startTime} – {displayEnd}
+                              </span>
+                            </div>
+                            {evt.description && heightPx >= 50 && (
+                              <div className="cal-timed-desc">{evt.description}</div>
+                            )}
+                            <div
+                              className="cal-resize-handle"
+                              role="separator"
+                              aria-orientation="horizontal"
+                              aria-label="Kéo để đổi thời lượng"
+                              onPointerDown={(e) => handleResizePointerDown(e, evt)}
+                              onPointerMove={handleResizePointerMove}
+                              onPointerUp={handleResizePointerUp}
+                              onPointerCancel={handleResizePointerCancel}
+                              onLostPointerCapture={handleResizePointerCancel}
+                              onClick={(e) => e.stopPropagation()}
+                              title="Kéo để đổi thời lượng"
+                            />
+                          </div>
+                        );
+                      });
+                    })()}
                   </div>
                 </div>
               </div>

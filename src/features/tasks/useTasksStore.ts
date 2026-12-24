@@ -113,6 +113,7 @@ function mapRemoteRowToTask(row: RemoteTaskRow, existing?: HubTaskRecord): HubTa
     subtasks: existing?.subtasks ?? [],
     sourceDocId: existing?.sourceDocId,
     sourceDocName: existing?.sourceDocName,
+    sortOrder: existing?.sortOrder,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
     completedAt: status === 'done' ? existing?.completedAt ?? row.updated_at : undefined,
@@ -130,19 +131,17 @@ function sortTasks(list: HubTaskRecord[]): HubTaskRecord[] {
     if ((a.status === 'done') !== (b.status === 'done')) {
       return a.status === 'done' ? 1 : -1;
     }
-    const aHasOrder = a.sortOrder !== undefined;
-    const bHasOrder = b.sortOrder !== undefined;
-    if (aHasOrder && bHasOrder && a.sortOrder !== b.sortOrder) {
-      return a.sortOrder! - b.sortOrder!;
-    }
-    if (aHasOrder !== bHasOrder) {
-      return aHasOrder ? -1 : 1;
-    }
     if (a.dueDate && b.dueDate && a.dueDate !== b.dueDate) {
       return a.dueDate.localeCompare(b.dueDate);
     }
     if (Boolean(a.dueDate) !== Boolean(b.dueDate)) {
       return a.dueDate ? -1 : 1;
+    }
+    if (a.sortOrder !== undefined && b.sortOrder !== undefined && a.sortOrder !== b.sortOrder) {
+      return a.sortOrder - b.sortOrder;
+    }
+    if ((a.sortOrder !== undefined) !== (b.sortOrder !== undefined)) {
+      return a.sortOrder !== undefined ? -1 : 1;
     }
     if (prioWeight[a.priority] !== prioWeight[b.priority]) {
       return prioWeight[a.priority] - prioWeight[b.priority];

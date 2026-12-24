@@ -320,6 +320,10 @@ export function ReadingCanvas({
     lastSavedPctRef.current = activeDoc?.id
       ? (useReaderStore.getState().readProgressByDoc[activeDoc.id] ?? -1)
       : -1;
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      window.speechSynthesis.cancel();
+    }
+    setIsSpeakingSelection(false);
   }, [activeDoc?.id]);
 
   useEffect(() => {

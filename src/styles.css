@@ -899,7 +899,10 @@ label:has(input:focus-visible) {
   transform: translate(-50%, -100%);
   display: flex;
   align-items: center;
-  gap: 6px;
+  flex-wrap: wrap;
+  justify-content: center;
+  max-width: calc(100vw - 16px);
+  gap: 5px;
   padding: 6px 9px;
   background: var(--bg-surface);
   color: var(--ink-primary);
@@ -975,14 +978,20 @@ label:has(input:focus-visible) {
 .doc-minimap {
   position: absolute;
   top: 108px;
-  right: 8px;
+  right: 18px;
   bottom: 24px;
-  width: 14px;
+  width: 12px;
   border-radius: 999px;
   background: color-mix(in srgb, var(--bg-rail) 65%, transparent);
   border: 1px solid var(--border-light);
   z-index: 30;
   pointer-events: auto;
+}
+
+@media (max-width: 960px) {
+  .doc-minimap {
+    display: none;
+  }
 }
 
 .doc-minimap-indicator {
