@@ -9,14 +9,14 @@ export default defineConfig({
       registerType: 'autoUpdate',
       includeAssets: ['icons/icon-192.svg', 'icons/icon-512.svg'],
       manifest: {
-        name: 'Home — Không gian cá nhân',
-        short_name: 'Home',
-        description: 'Không gian cá nhân riêng tư 2 người — Lịch, Công việc, Thói quen, Tài chính & DocLens',
+        name: 'Amore — Sophie & Lawrence',
+        short_name: 'Amore',
+        description: 'Không gian riêng tư của Sophie & Lawrence — Công việc, Lịch, Thói quen, AI Lab & DocLens',
         start_url: '/',
         scope: '/',
         display: 'standalone',
-        background_color: '#fdf5f7',
-        theme_color: '#c85a7c',
+        background_color: '#0E0C0F',
+        theme_color: '#F497B6',
         lang: 'vi',
         icons: [
           {

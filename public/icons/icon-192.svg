@@ -1,4 +1,36 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="192" height="192" viewBox="0 0 192 192">
-  <rect width="192" height="192" rx="40" fill="#c85a7c"/>
-  <text x="96" y="132" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, Arial, sans-serif" font-size="112" font-weight="700" text-anchor="middle" fill="#ffffff">H</text>
+<svg xmlns="http://www.w3.org/2000/svg" width="192" height="192" viewBox="0 0 192 192" fill="none">
+  <defs>
+    <radialGradient id="glowPink" cx="0%" cy="0%" r="75%" gradientUnits="userSpaceOnUse" gradientTransform="translate(28 24) scale(140)">
+      <stop offset="0%" stop-color="#F497B6" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#0E0C12" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="glowBlue" cx="100%" cy="100%" r="75%" gradientUnits="userSpaceOnUse" gradientTransform="translate(166 168) scale(140)">
+      <stop offset="0%" stop-color="#8AC4FF" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#0E0C12" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="sophie" x1="9.5" y1="32" x2="20" y2="8.5" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#E06D97"/>
+      <stop offset="60%" stop-color="#F497B6"/>
+      <stop offset="100%" stop-color="#FFD2E2"/>
+    </linearGradient>
+    <linearGradient id="lawrence" x1="20" y1="8.5" x2="30.5" y2="32" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#CBE5FF"/>
+      <stop offset="45%" stop-color="#8AC4FF"/>
+      <stop offset="100%" stop-color="#4F96E6"/>
+    </linearGradient>
+    <linearGradient id="heart" x1="15.5" y1="24" x2="24.5" y2="24" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFD8E7"/>
+      <stop offset="50%" stop-color="#FFFFFF"/>
+      <stop offset="100%" stop-color="#D4EAFF"/>
+    </linearGradient>
+  </defs>
+  <rect width="192" height="192" rx="42" fill="#0E0C12"/>
+  <rect width="192" height="192" rx="42" fill="url(#glowPink)"/>
+  <rect width="192" height="192" rx="42" fill="url(#glowBlue)"/>
+  <rect x="2" y="2" width="188" height="188" rx="40" stroke="#FFFFFF" stroke-opacity="0.09" stroke-width="2"/>
+  <g transform="translate(26 24) scale(3.5)">
+    <path d="M9.8 31.8 L20 9.4" stroke="url(#sophie)" stroke-width="4.4" stroke-linecap="round"/>
+    <path d="M20 9.4 L30.2 31.8" stroke="url(#lawrence)" stroke-width="4.4" stroke-linecap="round"/>
+    <path d="M20 29.2 C19.6 28.8 15.2 25.8 15.2 22.9 C15.2 21.1 16.5 19.8 18.1 19.8 C19 19.8 19.6 20.3 20 21.0 C20.4 20.3 21 19.8 21.9 19.8 C23.5 19.8 24.8 21.1 24.8 22.9 C24.8 25.8 20.4 28.8 20 29.2 Z" fill="url(#heart)"/>
+  </g>
 </svg>

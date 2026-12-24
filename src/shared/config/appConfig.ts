@@ -36,7 +36,7 @@ export interface AppModuleMeta {
 }
 
 export const APP_CONFIG = {
-  appName: 'Home',
+  appName: 'Amore',
   appSubtitle: 'Sophie & Lawrence',
   currency: 'VND',
   currencySymbol: '₫',

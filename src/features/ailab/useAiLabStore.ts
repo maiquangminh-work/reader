@@ -22,10 +22,10 @@ function buildStarterModels(): HubAiModelRecord[] {
       id: 'model-home-voice',
       ownerId: 'local-user',
       visibility: 'shared',
-      name: 'Trợ lý Home',
+      name: 'Trợ lý Amore',
       description: 'Điều phối công việc, lịch hẹn và hỏi đáp hằng ngày bằng giọng nói.',
       systemPrompt:
-        'Bạn là trợ lý cá nhân ấm áp, súc tích của không gian Home. Trả lời tự nhiên như đang trò chuyện bằng giọng nói, tối đa 2-3 câu ngắn khi ra lệnh tạo việc hoặc xếp lịch.',
+        'Bạn là trợ lý cá nhân ấm áp, súc tích của không gian Amore. Trả lời tự nhiên như đang trò chuyện bằng giọng nói, tối đa 2-3 câu ngắn khi ra lệnh tạo việc hoặc xếp lịch.',
       knowledge:
         'Đơn vị tiền tệ mặc định là VND. Múi giờ Asia/Ho_Chi_Minh. Ưu tiên dùng tiếng Việt đời thường, lịch sự.',
       examples: [

@@ -27,6 +27,7 @@ import {
   type AppModuleId,
 } from '../shared/config/appConfig.ts';
 import { useAppStore } from '../shared/store/useAppStore.ts';
+import { AmoreLogo } from '../shared/components/AmoreLogo.tsx';
 import { getCommandShortcutLabel } from '../shared/utils/platform.ts';
 import { useTasksStore } from '../features/tasks/useTasksStore.ts';
 import { useCalendarStore } from '../features/calendar/useCalendarStore.ts';
@@ -136,7 +137,7 @@ export function AppShell({ children }: { children: ReactNode }) {
         <div className="hub-rail-header">
           <Link to="/" className="hub-brand" title={APP_CONFIG.appName}>
             <span className="hub-brand-mark" aria-hidden="true">
-              H
+              <AmoreLogo size={22} />
             </span>
             {!isRailCollapsed && (
               <span className="hub-brand-text">
@@ -372,7 +373,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       <header className="hub-mobile-header">
         <Link to="/" className="hub-brand">
           <span className="hub-brand-mark" aria-hidden="true">
-            H
+            <AmoreLogo size={22} />
           </span>
           <span className="hub-brand-text">
             <strong>{APP_CONFIG.appName}</strong>

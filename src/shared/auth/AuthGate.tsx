@@ -1,5 +1,6 @@
 import { useEffect, useState, type ReactNode } from 'react';
-import { Lock, ShieldCheck } from 'lucide-react';
+import { ShieldCheck } from 'lucide-react';
+import { AmoreLogo } from '../components/AmoreLogo.tsx';
 import type { Session } from '@supabase/supabase-js';
 import {
   isCloudAuthConfigured,
@@ -123,7 +124,7 @@ export function AuthGate({ children }: AuthGateProps) {
     try {
       const { data, error } = await authClient.auth.mfa.enroll({
         factorType: 'totp',
-        friendlyName: 'Home Authenticator',
+        friendlyName: 'Amore Authenticator',
       });
       if (error || !data) {
         setErrorMsg(error?.message ?? 'Không thể khởi tạo mã MFA.');
@@ -175,9 +176,9 @@ export function AuthGate({ children }: AuthGateProps) {
       <div className="auth-screen">
         <div className="auth-card">
           <div className="auth-badge">
-            <Lock size={18} />
+            <AmoreLogo size={26} />
           </div>
-          <h1>Home</h1>
+          <h1>Amore</h1>
           <p className="auth-muted">
             Không gian riêng tư dành cho 2 người dùng đã được cấp quyền.
           </p>
@@ -290,7 +291,7 @@ export function AuthGate({ children }: AuthGateProps) {
                 className="auth-submit"
                 disabled={isSubmitting}
               >
-                {isSubmitting ? 'Đang xác nhận...' : 'Kích hoạt MFA & Vào Home'}
+                {isSubmitting ? 'Đang xác nhận...' : 'Kích hoạt MFA & Vào Amore'}
               </button>
             </form>
           )}
@@ -316,7 +317,7 @@ export function AuthGate({ children }: AuthGateProps) {
           </div>
           <h1>Xác thực 2 lớp (MFA)</h1>
           <p className="auth-muted">
-            Nhập mã 6 chữ số trong ứng dụng xác thực của bạn để mở khóa <strong>Home</strong>.
+            Nhập mã 6 chữ số trong ứng dụng xác thực của bạn để mở khóa <strong>Amore</strong>.
           </p>
 
           <form className="auth-form" onSubmit={(e) => void handleVerifyTotp(e)}>
