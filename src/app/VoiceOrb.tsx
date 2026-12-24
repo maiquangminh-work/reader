@@ -1,12 +1,14 @@
 import { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
+import { addDays, format } from 'date-fns';
 import {
-  CheckCircle2,
+  ArrowRight,
   Mic,
   Send,
   Square,
   ThumbsDown,
   ThumbsUp,
+  User,
   Volume2,
   VolumeX,
   X,
@@ -17,7 +19,10 @@ import {
   transcribeAudio,
   type VoiceAction,
 } from '../services/voiceApi.ts';
+import type { VisibilityMode } from '../shared/config/appConfig.ts';
+import { useAudioWaveform } from '../shared/hooks/useAudioWaveform.ts';
 import { useAppStore } from '../shared/store/useAppStore.ts';
+import { triggerHaptic } from '../shared/utils/ambientAudio.ts';
 import { useAiLabStore } from '../features/ailab/useAiLabStore.ts';
 import {
   getLocalTodayKey,
@@ -25,13 +30,82 @@ import {
 } from '../features/tasks/useTasksStore.ts';
 import { useCalendarStore } from '../features/calendar/useCalendarStore.ts';
 
+export type AppliedVoiceAction =
+  | {
+      kind: 'task';
+      id: string;
+      title: string;
+      dueDate?: string;
+      visibility: VisibilityMode;
+    }
+  | {
+      kind: 'event';
+      id: string;
+      title: string;
+      dateKey: string;
+      startTime: string;
+      endTime: string;
+      visibility: VisibilityMode;
+    };
+
 interface VoiceTurn {
   id: string;
   role: 'user' | 'assistant' | 'error';
   text: string;
   userPrompt?: string;
   action?: VoiceAction;
+  appliedAction?: AppliedVoiceAction;
   feedback?: 'good' | 'fixed';
+}
+
+function shiftEventTime(
+  startTime: string,
+  endTime: string,
+  deltaMin: number
+): { startTime: string; endTime: string } {
+  const toMin = (t: string) => {
+    const [h, m] = t.split(':').map((v) => Number.parseInt(v, 10));
+    if (Number.isNaN(h) || Number.isNaN(m)) return 9 * 60;
+    return h * 60 + m;
+  };
+  const toStr = (total: number) => {
+    const clamped = Math.max(0, Math.min(23 * 60 + 59, total));
+    return `${String(Math.floor(clamped / 60)).padStart(2, '0')}:${String(
+      clamped % 60
+    ).padStart(2, '0')}`;
+  };
+  const s = toMin(startTime);
+  const e = Math.max(s + 30, toMin(endTime));
+  const duration = e - s;
+  const nextStart = Math.max(0, Math.min(23 * 60 + 59 - duration, s + deltaMin));
+  return {
+    startTime: toStr(nextStart),
+    endTime: toStr(nextStart + duration),
+  };
+}
+
+function setEventStartKeepingDuration(
+  oldStart: string,
+  oldEnd: string,
+  newStart: string
+): { startTime: string; endTime: string } {
+  const toMin = (t: string) => {
+    const [h, m] = t.split(':').map((v) => Number.parseInt(v, 10));
+    if (Number.isNaN(h) || Number.isNaN(m)) return 9 * 60;
+    return h * 60 + m;
+  };
+  const toStr = (total: number) => {
+    const clamped = Math.max(0, Math.min(23 * 60 + 59, total));
+    return `${String(Math.floor(clamped / 60)).padStart(2, '0')}:${String(
+      clamped % 60
+    ).padStart(2, '0')}`;
+  };
+  const duration = Math.max(30, toMin(oldEnd) - toMin(oldStart));
+  const nextStart = Math.max(0, Math.min(23 * 60 + 59 - duration, toMin(newStart)));
+  return {
+    startTime: toStr(nextStart),
+    endTime: toStr(nextStart + duration),
+  };
 }
 
 function speakVietnamese(text: string): void {
@@ -65,6 +139,7 @@ export function VoiceOrb() {
   const consumeVoiceIntent = useAppStore((s) => s.consumeVoiceIntent);
 
   const [isRecording, setIsRecording] = useState(false);
+  const [activeStream, setActiveStream] = useState<MediaStream | null>(null);
   const [isBusy, setIsBusy] = useState(false);
   const [ttsEnabled, setTtsEnabled] = useState(true);
   const [textInput, setTextInput] = useState('');
@@ -77,6 +152,8 @@ export function VoiceOrb() {
   const chunksRef = useRef<Blob[]>([]);
   const endRef = useRef<HTMLDivElement | null>(null);
   const intentHandledRef = useRef<string>('');
+
+  const waveBars = useAudioWaveform(activeStream, isRecording, 7);
 
   const activeModel =
     models.find((m) => m.id === activeModelId) ?? models[0] ?? null;
@@ -124,24 +201,96 @@ export function VoiceOrb() {
     };
   }, []);
 
-  const executeAction = async (action: VoiceAction | undefined) => {
-    if (!action) return;
+  const executeAction = async (
+    action: VoiceAction | undefined
+  ): Promise<AppliedVoiceAction | undefined> => {
+    if (!action) return undefined;
     if (action.type === 'create_task') {
-      await useTasksStore.getState().addTask({
+      const created = await useTasksStore.getState().addTask({
         title: action.title,
         dueDate: action.dueDate ?? getLocalTodayKey(),
         priority: action.priority ?? 'medium',
         notes: action.notes,
       });
-    } else if (action.type === 'create_event') {
-      await useCalendarStore.getState().addEvent({
+      return {
+        kind: 'task',
+        id: created.id,
+        title: created.title,
+        dueDate: created.dueDate,
+        visibility: created.visibility,
+      };
+    }
+    if (action.type === 'create_event') {
+      const created = await useCalendarStore.getState().addEvent({
         title: action.title,
         dateKey: action.dateKey,
         startTime: action.startTime,
         endTime: action.endTime,
         description: action.notes,
       });
+      return {
+        kind: 'event',
+        id: created.id,
+        title: created.title,
+        dateKey: created.dateKey,
+        startTime: created.startTime,
+        endTime: created.endTime,
+        visibility: created.visibility,
+      };
     }
+    return undefined;
+  };
+
+  const patchAppliedAction = (turnId: string, next: AppliedVoiceAction) => {
+    setTurns((prev) =>
+      prev.map((t) => (t.id === turnId ? { ...t, appliedAction: next } : t))
+    );
+  };
+
+  const handleToggleActionOwner = (turn: VoiceTurn) => {
+    const applied = turn.appliedAction;
+    if (!applied) return;
+    const nextVis: VisibilityMode =
+      applied.visibility === 'shared' ? 'private' : 'shared';
+    triggerHaptic(10);
+    if (applied.kind === 'task') {
+      void useTasksStore.getState().updateTask(applied.id, { visibility: nextVis });
+      patchAppliedAction(turn.id, { ...applied, visibility: nextVis });
+    } else {
+      void useCalendarStore
+        .getState()
+        .updateEvent(applied.id, { visibility: nextVis });
+      patchAppliedAction(turn.id, { ...applied, visibility: nextVis });
+    }
+  };
+
+  const handleTaskDateTweak = (turn: VoiceTurn, dueDate: string) => {
+    const applied = turn.appliedAction;
+    if (!applied || applied.kind !== 'task') return;
+    triggerHaptic(10);
+    void useTasksStore.getState().updateTask(applied.id, { dueDate, status: 'todo' });
+    patchAppliedAction(turn.id, { ...applied, dueDate });
+  };
+
+  const handleEventShift = (turn: VoiceTurn, deltaMin: number) => {
+    const applied = turn.appliedAction;
+    if (!applied || applied.kind !== 'event') return;
+    const next = shiftEventTime(applied.startTime, applied.endTime, deltaMin);
+    triggerHaptic(10);
+    void useCalendarStore.getState().updateEvent(applied.id, next);
+    patchAppliedAction(turn.id, { ...applied, ...next });
+  };
+
+  const handleEventStartInput = (turn: VoiceTurn, newStart: string) => {
+    const applied = turn.appliedAction;
+    if (!applied || applied.kind !== 'event' || !newStart) return;
+    const next = setEventStartKeepingDuration(
+      applied.startTime,
+      applied.endTime,
+      newStart
+    );
+    void useCalendarStore.getState().updateEvent(applied.id, next);
+    patchAppliedAction(turn.id, { ...applied, ...next });
   };
 
   const handleUserPrompt = async (rawText: string) => {
@@ -184,7 +333,7 @@ export function VoiceOrb() {
         todayKey: getLocalTodayKey(),
       });
 
-      await executeAction(res.action);
+      const appliedAction = await executeAction(res.action);
 
       setTurns((prev) => [
         ...prev,
@@ -194,6 +343,7 @@ export function VoiceOrb() {
           text: res.reply,
           userPrompt: clean,
           action: res.action,
+          appliedAction,
         },
       ]);
 
@@ -236,6 +386,7 @@ export function VoiceOrb() {
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       streamRef.current = stream;
+      setActiveStream(stream);
       chunksRef.current = [];
       const recorder = new MediaRecorder(stream);
       recorderRef.current = recorder;
@@ -247,6 +398,7 @@ export function VoiceOrb() {
       recorder.onstop = () => {
         stream.getTracks().forEach((t) => t.stop());
         streamRef.current = null;
+        setActiveStream(null);
         const mimeType = recorder.mimeType || 'audio/webm';
         const blob = new Blob(chunksRef.current, { type: mimeType });
         if (blob.size < 400) return;
@@ -384,17 +536,99 @@ export function VoiceOrb() {
                   <div key={turn.id} className={`voice-msg is-${turn.role}`}>
                     <div>{turn.text}</div>
 
-                    {turn.action && (
-                      <Link
-                        to={turn.action.type === 'create_task' ? '/tasks' : '/calendar'}
-                        className="voice-action-chip"
-                        onClick={() => closeVoice()}
-                      >
-                        <CheckCircle2 size={12} />
-                        {turn.action.type === 'create_task'
-                          ? `Đã thêm việc: ${turn.action.title}`
-                          : `Đã đặt lịch: ${turn.action.startTime} ${turn.action.title}`}
-                      </Link>
+                    {turn.appliedAction && (
+                      <div className="voice-interactive-card">
+                        <div className="voice-ic-head">
+                          <strong className="voice-ic-title">
+                            {turn.appliedAction.title}
+                          </strong>
+                          <span className="voice-ic-meta">
+                            {turn.appliedAction.kind === 'task'
+                              ? turn.appliedAction.dueDate ?? 'Inbox'
+                              : `${turn.appliedAction.dateKey} · ${turn.appliedAction.startTime}–${turn.appliedAction.endTime}`}
+                          </span>
+                        </div>
+
+                        <div className="voice-ic-controls">
+                          <button
+                            type="button"
+                            className={`vis-toggle-pill ${
+                              turn.appliedAction.visibility === 'shared'
+                                ? 'is-shared'
+                                : 'is-private'
+                            }`}
+                            onClick={() => handleToggleActionOwner(turn)}
+                          >
+                            <User size={11} />
+                            {turn.appliedAction.visibility === 'shared'
+                              ? 'Sophie'
+                              : 'Lawrence'}
+                          </button>
+
+                          {turn.appliedAction.kind === 'task' ? (
+                            <>
+                              <button
+                                type="button"
+                                className="voice-ic-btn"
+                                onClick={() =>
+                                  handleTaskDateTweak(turn, getLocalTodayKey())
+                                }
+                              >
+                                Hôm nay
+                              </button>
+                              <button
+                                type="button"
+                                className="voice-ic-btn"
+                                onClick={() =>
+                                  handleTaskDateTweak(
+                                    turn,
+                                    format(addDays(new Date(), 1), 'yyyy-MM-dd')
+                                  )
+                                }
+                              >
+                                Ngày mai
+                              </button>
+                            </>
+                          ) : (
+                            <>
+                              <button
+                                type="button"
+                                className="voice-ic-btn"
+                                onClick={() => handleEventShift(turn, -30)}
+                              >
+                                -30p
+                              </button>
+                              <button
+                                type="button"
+                                className="voice-ic-btn"
+                                onClick={() => handleEventShift(turn, 30)}
+                              >
+                                +30p
+                              </button>
+                              <input
+                                type="time"
+                                className="voice-ic-time"
+                                value={turn.appliedAction.startTime}
+                                onChange={(e) =>
+                                  handleEventStartInput(turn, e.target.value)
+                                }
+                              />
+                            </>
+                          )}
+
+                          <Link
+                            to={
+                              turn.appliedAction.kind === 'task'
+                                ? '/tasks'
+                                : '/calendar'
+                            }
+                            className="voice-ic-link"
+                            onClick={() => closeVoice()}
+                          >
+                            Mở <ArrowRight size={11} />
+                          </Link>
+                        </div>
+                      </div>
                     )}
 
                     {turn.role === 'assistant' && turn.userPrompt && (
@@ -461,13 +695,26 @@ export function VoiceOrb() {
 
             <div className="voice-panel-footer">
               <div className="voice-mic-row">
-                <span className="voice-status-text">
-                  {isRecording
-                    ? 'Đang ghi âm... bấm để gửi'
-                    : isBusy
-                      ? 'Đang suy nghĩ...'
-                      : 'Sẵn sàng nghe lệnh'}
-                </span>
+                <div className="voice-status-group">
+                  {isRecording && (
+                    <div className="voice-waveform" aria-hidden="true">
+                      {waveBars.map((level, idx) => (
+                        <span
+                          key={idx}
+                          className="voice-wave-bar"
+                          style={{ transform: `scaleY(${level})` }}
+                        />
+                      ))}
+                    </div>
+                  )}
+                  <span className="voice-status-text">
+                    {isRecording
+                      ? 'Đang ghi âm... bấm để gửi'
+                      : isBusy
+                        ? 'Đang suy nghĩ...'
+                        : 'Sẵn sàng nghe lệnh'}
+                  </span>
+                </div>
                 <button
                   type="button"
                   className={`voice-mic-btn ${isRecording ? 'is-recording' : ''}`}
@@ -522,7 +769,15 @@ export function VoiceOrb() {
       >
         {isRecording ? (
           <>
-            <span className="voice-fab-dot" aria-hidden="true" />
+            <div className="voice-waveform is-fab" aria-hidden="true">
+              {waveBars.map((level, idx) => (
+                <span
+                  key={idx}
+                  className="voice-wave-bar"
+                  style={{ transform: `scaleY(${level})` }}
+                />
+              ))}
+            </div>
             <span className="voice-fab-label">Đang nghe...</span>
           </>
         ) : isOpen ? (
