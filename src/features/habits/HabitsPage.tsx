@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react';
+import { motion } from 'motion/react';
 import { eachDayOfInterval, format, subDays } from 'date-fns';
 import {
   Activity,
@@ -6,14 +7,15 @@ import {
   Circle,
   Droplets,
   Flame,
-  Lock,
   Moon,
   Plus,
   Scale,
   Smile,
   Trash2,
-  Users,
+  User,
 } from 'lucide-react';
+import type { VisibilityMode } from '../../shared/config/appConfig.ts';
+import { useAppStore } from '../../shared/store/useAppStore.ts';
 import { getLocalTodayKey } from '../tasks/useTasksStore.ts';
 import { useHabitsStore } from './useHabitsStore.ts';
 import './habits.css';
@@ -27,6 +29,8 @@ const MOODS: Array<{ value: 1 | 2 | 3 | 4 | 5; emoji: string; label: string }> =
 ];
 
 export function HabitsPage() {
+  const activeProfile = useAppStore((s) => s.activeProfile);
+  const setActiveProfile = useAppStore((s) => s.setActiveProfile);
   const habits = useHabitsStore((s) => s.habits);
   const habitLogs = useHabitsStore((s) => s.habitLogs);
   const healthLogs = useHabitsStore((s) => s.healthLogs);
@@ -42,20 +46,25 @@ export function HabitsPage() {
   const todayKey = getLocalTodayKey();
   const todayHealth = healthLogs[todayKey];
 
+  const visibleHabits = useMemo(
+    () => habits.filter((h) => h.visibility === activeProfile),
+    [habits, activeProfile]
+  );
+
   const doneTodayCount = useMemo(() => {
-    return habits.filter((h) => isCompleted(h.id, todayKey)).length;
-  }, [habits, habitLogs, isCompleted, todayKey]);
+    return visibleHabits.filter((h) => isCompleted(h.id, todayKey)).length;
+  }, [visibleHabits, habitLogs, isCompleted, todayKey]);
 
   const heatmapDays = useMemo(() => {
     const end = new Date(`${todayKey}T12:00:00`);
     const start = subDays(end, 69); // 70 days (10 weeks)
     return eachDayOfInterval({ start, end }).map((d) => {
       const key = format(d, 'yyyy-MM-dd');
-      const total = habits.length;
+      const total = visibleHabits.length;
       const done =
         total === 0
           ? 0
-          : habits.filter((h) =>
+          : visibleHabits.filter((h) =>
               habitLogs.some(
                 (l) => l.habitId === h.id && l.logDate === key && l.completed
               )
@@ -65,14 +74,14 @@ export function HabitsPage() {
         ratio === 0 ? 0 : ratio < 0.34 ? 1 : ratio < 0.67 ? 2 : ratio < 1 ? 3 : 4;
       return { key, done, total, level, isToday: key === todayKey };
     });
-  }, [habits, habitLogs, todayKey]);
+  }, [visibleHabits, habitLogs, todayKey]);
 
   const handleAddHabit = async (e: React.FormEvent) => {
     e.preventDefault();
     const clean = newHabitTitle.trim();
     if (!clean) return;
     setNewHabitTitle('');
-    await addHabit(clean);
+    await addHabit(clean, { visibility: activeProfile });
   };
 
   return (
@@ -80,12 +89,38 @@ export function HabitsPage() {
       <div className="hub-page-inner">
         <header className="home-hero">
           <h1>Thói quen</h1>
-          <span className="status-pill is-ok">
-            <Activity size={13} />
-            <span>
-              {doneTodayCount}/{habits.length}
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+            <div className="tasks-vis-filter" role="group" aria-label="Chọn người dùng">
+              {(
+                [
+                  ['shared', 'Sophie'],
+                  ['private', 'Lawrence'],
+                ] as Array<[VisibilityMode, string]>
+              ).map(([id, label]) => (
+                <button
+                  key={id}
+                  type="button"
+                  className={activeProfile === id ? 'is-active' : ''}
+                  onClick={() => setActiveProfile(id)}
+                >
+                  {activeProfile === id && (
+                    <motion.span
+                      layoutId="habits-vis-pill"
+                      className="sliding-pill"
+                      transition={{ duration: 0.18, ease: [0.23, 1, 0.32, 1] }}
+                    />
+                  )}
+                  <span>{label}</span>
+                </button>
+              ))}
+            </div>
+            <span className="status-pill is-ok">
+              <Activity size={13} />
+              <span>
+                {doneTodayCount}/{visibleHabits.length}
+              </span>
             </span>
-          </span>
+          </div>
         </header>
 
         <div className="habits-grid">
@@ -110,13 +145,13 @@ export function HabitsPage() {
               </button>
             </form>
 
-            {habits.length === 0 ? (
+            {visibleHabits.length === 0 ? (
               <p className="settings-note" style={{ margin: 0 }}>
                 Chưa có thói quen nào. Thêm thói quen đầu tiên ở trên để bắt đầu tính chuỗi streak.
               </p>
             ) : (
               <div className="habit-list">
-                {habits.map((h) => {
+                {visibleHabits.map((h) => {
                   const done = isCompleted(h.id, todayKey);
                   const streak = computeStreak(h.id, todayKey);
                   return (
@@ -150,16 +185,10 @@ export function HabitsPage() {
                           h.visibility === 'shared' ? 'is-shared' : 'is-private'
                         }`}
                         onClick={() => void toggleHabitVisibility(h.id)}
+                        title="Bấm để chuyển giữa Sophie và Lawrence"
                       >
-                        {h.visibility === 'shared' ? (
-                          <>
-                            <Users size={11} /> Chung
-                          </>
-                        ) : (
-                          <>
-                            <Lock size={11} /> Riêng
-                          </>
-                        )}
+                        <User size={11} />{' '}
+                        {h.visibility === 'shared' ? 'Sophie' : 'Lawrence'}
                       </button>
 
                       <button

@@ -10,6 +10,7 @@ export type AppTheme = 'light' | 'dark';
 
 interface AppPreferencesState {
   theme: AppTheme;
+  activeProfile: VisibilityMode;
   isRailCollapsed: boolean;
   enabledModules: Record<AppModuleId, boolean>;
   defaultVisibility: VisibilityMode;
@@ -21,6 +22,7 @@ interface AppPreferencesState {
   voicePrompt: string | null;
 
   setTheme: (theme: AppTheme) => void;
+  setActiveProfile: (profile: VisibilityMode) => void;
   toggleRailCollapsed: () => void;
   setModuleEnabled: (id: AppModuleId, enabled: boolean) => void;
   setDefaultVisibility: (mode: VisibilityMode) => void;
@@ -53,6 +55,7 @@ export const useAppStore = create<AppPreferencesState>()(
   persist(
     (set, get) => ({
       theme: 'dark',
+      activeProfile: 'shared',
       isRailCollapsed: false,
       enabledModules: { ...DEFAULT_ENABLED_MODULES },
       defaultVisibility: APP_CONFIG.defaultVisibility,
@@ -64,6 +67,8 @@ export const useAppStore = create<AppPreferencesState>()(
       voicePrompt: null,
 
       setTheme: (theme) => set({ theme }),
+      setActiveProfile: (profile) =>
+        set({ activeProfile: profile, defaultVisibility: profile }),
       toggleRailCollapsed: () =>
         set((s) => ({ isRailCollapsed: !s.isRailCollapsed })),
       setModuleEnabled: (id, enabled) =>
@@ -116,6 +121,7 @@ export const useAppStore = create<AppPreferencesState>()(
       name: 'personal-hub-prefs-v1',
       partialize: (s) => ({
         theme: s.theme,
+        activeProfile: s.activeProfile,
         isRailCollapsed: s.isRailCollapsed,
         enabledModules: s.enabledModules,
         defaultVisibility: s.defaultVisibility,
@@ -126,6 +132,10 @@ export const useAppStore = create<AppPreferencesState>()(
         const rawTheme = state.theme as string;
         if (rawTheme !== 'light' && rawTheme !== 'dark') {
           state.setTheme('light');
+        }
+        const rawProfile = state.activeProfile as string;
+        if (rawProfile !== 'shared' && rawProfile !== 'private') {
+          state.setActiveProfile('shared');
         }
         if (typeof state.enabledModules.ailab !== 'boolean') {
           state.setModuleEnabled('ailab', true);

@@ -10,6 +10,19 @@ export type AppModuleId =
 
 export type VisibilityMode = 'shared' | 'private';
 
+export const PROFILE_LABELS: Record<VisibilityMode, string> = {
+  shared: 'Sophie',
+  private: 'Lawrence',
+};
+
+export function getProfileName(v: VisibilityMode): string {
+  return PROFILE_LABELS[v];
+}
+
+export function getProfileThemeKey(v: VisibilityMode): 'sophie' | 'lawrence' {
+  return v === 'private' ? 'lawrence' : 'sophie';
+}
+
 export interface AppModuleMeta {
   id: AppModuleId;
   label: string;
@@ -24,7 +37,7 @@ export interface AppModuleMeta {
 
 export const APP_CONFIG = {
   appName: 'Home',
-  appSubtitle: 'Không gian chung',
+  appSubtitle: 'Sophie & Lawrence',
   currency: 'VND',
   currencySymbol: '₫',
   timezone: 'Asia/Ho_Chi_Minh',

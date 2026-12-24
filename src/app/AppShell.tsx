@@ -22,6 +22,8 @@ import { Link, NavLink, useLocation } from 'react-router-dom';
 import {
   APP_CONFIG,
   APP_MODULES,
+  getProfileName,
+  getProfileThemeKey,
   type AppModuleId,
 } from '../shared/config/appConfig.ts';
 import { useAppStore } from '../shared/store/useAppStore.ts';
@@ -61,10 +63,12 @@ const PILL_SPRING = { duration: 0.2, ease: [0.23, 1, 0.32, 1] as const };
 export function AppShell({ children }: { children: ReactNode }) {
   const location = useLocation();
   const theme = useAppStore((s) => s.theme);
+  const activeProfile = useAppStore((s) => s.activeProfile);
   const isRailCollapsed = useAppStore((s) => s.isRailCollapsed);
   const enabledModules = useAppStore((s) => s.enabledModules);
   const toggleRailCollapsed = useAppStore((s) => s.toggleRailCollapsed);
   const setTheme = useAppStore((s) => s.setTheme);
+  const setActiveProfile = useAppStore((s) => s.setActiveProfile);
   const setCommandPaletteOpen = useAppStore((s) => s.setCommandPaletteOpen);
   const openVoice = useAppStore((s) => s.openVoice);
 
@@ -79,15 +83,26 @@ export function AppShell({ children }: { children: ReactNode }) {
   }, []);
 
   useEffect(() => {
+    const profileKey = getProfileThemeKey(activeProfile);
     document.documentElement.setAttribute('data-theme', theme);
+    document.documentElement.setAttribute('data-profile', profileKey);
     const metaTheme = document.querySelector('meta[name="theme-color"]');
     if (metaTheme) {
-      metaTheme.setAttribute(
-        'content',
-        theme === 'dark' ? '#0E0C0F' : '#c85a7c'
-      );
+      const color =
+        theme === 'dark'
+          ? profileKey === 'lawrence'
+            ? '#0A0F16'
+            : '#0E0C0F'
+          : profileKey === 'lawrence'
+            ? '#3B82C4'
+            : '#c85a7c';
+      metaTheme.setAttribute('content', color);
     }
-  }, [theme]);
+  }, [theme, activeProfile]);
+
+  const toggleProfile = () => {
+    setActiveProfile(activeProfile === 'shared' ? 'private' : 'shared');
+  };
 
   const cycleTheme = () => {
     setTheme(theme === 'dark' ? 'light' : 'dark');
@@ -142,6 +157,47 @@ export function AppShell({ children }: { children: ReactNode }) {
             )}
           </button>
         </div>
+
+        {!isRailCollapsed ? (
+          <div className="profile-switcher" role="radiogroup" aria-label="Chọn không gian">
+            <button
+              type="button"
+              role="radio"
+              aria-checked={activeProfile === 'shared'}
+              className={activeProfile === 'shared' ? 'is-active' : ''}
+              onClick={() => setActiveProfile('shared')}
+            >
+              <span className="profile-dot is-sophie" aria-hidden="true" />
+              <span>Sophie</span>
+            </button>
+            <button
+              type="button"
+              role="radio"
+              aria-checked={activeProfile === 'private'}
+              className={activeProfile === 'private' ? 'is-active' : ''}
+              onClick={() => setActiveProfile('private')}
+            >
+              <span className="profile-dot is-lawrence" aria-hidden="true" />
+              <span>Lawrence</span>
+            </button>
+          </div>
+        ) : (
+          <button
+            type="button"
+            className="profile-collapsed-btn"
+            onClick={toggleProfile}
+            title={`Đang ở ${getProfileName(activeProfile)} · bấm để chuyển`}
+            aria-label={`Đang ở ${getProfileName(activeProfile)} · bấm để chuyển`}
+          >
+            <span
+              className={`profile-dot ${
+                activeProfile === 'private' ? 'is-lawrence' : 'is-sophie'
+              }`}
+              aria-hidden="true"
+            />
+            <span>{activeProfile === 'private' ? 'L' : 'S'}</span>
+          </button>
+        )}
 
         {!isRailCollapsed ? (
           <div className="hub-search-pill">
@@ -323,6 +379,21 @@ export function AppShell({ children }: { children: ReactNode }) {
           </span>
         </Link>
         <div className="hub-mobile-actions">
+          <button
+            type="button"
+            className="profile-mobile-pill"
+            onClick={toggleProfile}
+            aria-label={`Đang ở ${getProfileName(activeProfile)} · bấm để chuyển`}
+            title={`Chuyển giữa Sophie và Lawrence`}
+          >
+            <span
+              className={`profile-dot ${
+                activeProfile === 'private' ? 'is-lawrence' : 'is-sophie'
+              }`}
+              aria-hidden="true"
+            />
+            <span>{getProfileName(activeProfile)}</span>
+          </button>
           <button
             type="button"
             className="icon-btn"

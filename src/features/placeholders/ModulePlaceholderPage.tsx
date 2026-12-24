@@ -13,7 +13,7 @@ const ROADMAP_ITEMS: Record<
   tasks: [
     'Danh sách Inbox / Hôm nay / Sắp tới và bảng Kanban theo dự án',
     'Subtask, độ ưu tiên, nhãn, lặp lại định kỳ & Pomodoro Timer',
-    'Mục tiêu (OKR / Milestone) kèm cờ Dùng chung / Riêng tư cho 2 người',
+    'Mục tiêu (OKR / Milestone) kèm cờ Sophie / Lawrence',
     'Cầu nối tạo Task trực tiếp từ đoạn đang đọc trong DocLens',
   ],
   calendar: [

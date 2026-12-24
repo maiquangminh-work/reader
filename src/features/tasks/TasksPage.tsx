@@ -7,12 +7,11 @@ import {
   ChevronDown,
   ChevronRight,
   Circle,
-  Lock,
   Plus,
   Search,
   Timer,
   Trash2,
-  Users,
+  User,
 } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import type { TaskPriority } from '../../shared/db/hubDb.ts';
@@ -23,7 +22,6 @@ import { useReaderStore } from '../../store/useReaderStore.ts';
 import { getLocalTodayKey, useTasksStore } from './useTasksStore.ts';
 
 type TaskTab = 'today' | 'upcoming' | 'inbox' | 'done';
-type VisFilter = 'all' | VisibilityMode;
 
 const PRIORITY_LABELS: Record<TaskPriority, string> = {
   low: 'Thấp',
@@ -44,13 +42,14 @@ export function TasksPage() {
   const toggleSubtask = useTasksStore((s) => s.toggleSubtask);
   const deleteSubtask = useTasksStore((s) => s.deleteSubtask);
 
+  const activeProfile = useAppStore((s) => s.activeProfile);
+  const setActiveProfile = useAppStore((s) => s.setActiveProfile);
   const setQuickCaptureOpen = useAppStore((s) => s.setQuickCaptureOpen);
   const startForTask = usePomodoroStore((s) => s.startForTask);
   const setPomoOpen = usePomodoroStore((s) => s.setOpen);
   const setActiveDocId = useReaderStore((s) => s.setActiveDocId);
 
   const [tab, setTab] = useState<TaskTab>('today');
-  const [visFilter, setVisFilter] = useState<VisFilter>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [quickTitle, setQuickTitle] = useState('');
   const [expandedId, setExpandedId] = useState<string | null>(null);
@@ -65,6 +64,7 @@ export function TasksPage() {
     let doneCount = 0;
 
     for (const t of tasks) {
+      if (t.visibility !== activeProfile) continue;
       if (t.status === 'done') {
         doneCount += 1;
       } else if (!t.dueDate) {
@@ -76,11 +76,12 @@ export function TasksPage() {
       }
     }
     return { todayCount, upcomingCount, inboxCount, doneCount };
-  }, [tasks, today]);
+  }, [tasks, today, activeProfile]);
 
   const filteredTasks = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return tasks.filter((t) => {
+      if (t.visibility !== activeProfile) return false;
       if (tab === 'done' && t.status !== 'done') return false;
       if (tab === 'today' && (t.status === 'done' || !t.dueDate || t.dueDate > today))
         return false;
@@ -89,15 +90,13 @@ export function TasksPage() {
       if (tab === 'inbox' && (t.status === 'done' || Boolean(t.dueDate)))
         return false;
 
-      if (visFilter !== 'all' && t.visibility !== visFilter) return false;
-
       if (q) {
         const hay = `${t.title} ${t.notes ?? ''} ${t.tags.join(' ')}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
     });
-  }, [tasks, tab, visFilter, searchQuery, today]);
+  }, [tasks, tab, activeProfile, searchQuery, today]);
 
   const handleInlineAdd = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -107,7 +106,7 @@ export function TasksPage() {
     await addTask({
       title: clean,
       dueDate: tab === 'today' ? today : undefined,
-      visibility: visFilter === 'private' ? 'private' : undefined,
+      visibility: activeProfile,
     });
   };
 
@@ -166,25 +165,24 @@ export function TasksPage() {
         </div>
 
         <div className="tasks-toolbar">
-          <div className="tasks-vis-filter" role="group" aria-label="Lọc quyền xem">
+          <div className="tasks-vis-filter" role="group" aria-label="Chọn người dùng">
             {(
               [
-                ['all', 'Tất cả'],
-                ['shared', 'Dùng chung'],
-                ['private', 'Riêng tư'],
-              ] as Array<[VisFilter, string]>
+                ['shared', 'Sophie'],
+                ['private', 'Lawrence'],
+              ] as Array<[VisibilityMode, string]>
             ).map(([id, label]) => (
               <button
                 key={id}
                 type="button"
-                className={visFilter === id ? 'is-active' : ''}
-                onClick={() => setVisFilter(id)}
+                className={activeProfile === id ? 'is-active' : ''}
+                onClick={() => setActiveProfile(id)}
               >
-                {visFilter === id && (
+                {activeProfile === id && (
                   <motion.span
                     layoutId="tasks-vis-pill"
                     className="sliding-pill"
-                    transition={{ duration: 0.18, ease: [0.2, 0, 0, 1] }}
+                    transition={{ duration: 0.18, ease: [0.23, 1, 0.32, 1] }}
                   />
                 )}
                 <span>{label}</span>
@@ -298,17 +296,10 @@ export function TasksPage() {
                               : 'is-private'
                           }`}
                           onClick={() => void toggleTaskVisibility(task.id)}
-                          title="Bấm để đổi Dùng chung / Riêng tư"
+                          title="Bấm để chuyển giữa Sophie và Lawrence"
                         >
-                          {task.visibility === 'shared' ? (
-                            <>
-                              <Users size={11} /> Chung
-                            </>
-                          ) : (
-                            <>
-                              <Lock size={11} /> Riêng
-                            </>
-                          )}
+                          <User size={11} />{' '}
+                          {task.visibility === 'shared' ? 'Sophie' : 'Lawrence'}
                         </button>
 
                         {task.subtasks.length > 0 && (
@@ -403,7 +394,7 @@ export function TasksPage() {
                           </select>
                         </label>
                         <label>
-                          <span>Phạm vi xem</span>
+                          <span>Của ai</span>
                           <select
                             value={task.visibility}
                             onChange={(e) =>
@@ -415,8 +406,8 @@ export function TasksPage() {
                               })
                             }
                           >
-                            <option value="shared">Dùng chung (2 người)</option>
-                            <option value="private">Riêng tư</option>
+                            <option value="shared">Sophie</option>
+                            <option value="private">Lawrence</option>
                           </select>
                         </label>
                       </div>

@@ -29,13 +29,13 @@ const THEME_OPTIONS: Array<{
 
 export function SettingsPage() {
   const theme = useAppStore((s) => s.theme);
+  const activeProfile = useAppStore((s) => s.activeProfile);
   const enabledModules = useAppStore((s) => s.enabledModules);
-  const defaultVisibility = useAppStore((s) => s.defaultVisibility);
   const privacyMask = useAppStore((s) => s.privacyMask);
 
   const setTheme = useAppStore((s) => s.setTheme);
+  const setActiveProfile = useAppStore((s) => s.setActiveProfile);
   const setModuleEnabled = useAppStore((s) => s.setModuleEnabled);
-  const setDefaultVisibility = useAppStore((s) => s.setDefaultVisibility);
   const togglePrivacyMask = useAppStore((s) => s.togglePrivacyMask);
 
   const [feedback, setFeedback] = useState<{
@@ -117,22 +117,22 @@ export function SettingsPage() {
           <section className="hub-card">
             <div className="hub-card-header">
               <h2>
-                <Users size={16} /> Chia sẻ 2 người
+                <Users size={16} /> Không gian Sophie &amp; Lawrence
               </h2>
             </div>
             <div className="settings-toggle-list">
               <div className="settings-toggle-row">
                 <span>Mặc định khi tạo mục mới</span>
                 <select
-                  value={defaultVisibility}
+                  value={activeProfile}
                   onChange={(e) =>
-                    setDefaultVisibility(
+                    setActiveProfile(
                       e.target.value === 'private' ? 'private' : 'shared'
                     )
                   }
                 >
-                  <option value="shared">Dùng chung (2 người)</option>
-                  <option value="private">Riêng tư</option>
+                  <option value="shared">Sophie</option>
+                  <option value="private">Lawrence</option>
                 </select>
               </div>
               <label className="settings-toggle-row">
@@ -145,7 +145,8 @@ export function SettingsPage() {
               </label>
             </div>
             <p className="settings-note">
-              Ở mục Tài chính, ví cá nhân và quỹ chung luôn tách biệt rõ bằng Postgres RLS.
+              Nội dung của <strong>Sophie</strong> dùng tone hồng pastel; nội dung của{' '}
+              <strong>Lawrence</strong> dùng tone xanh dương trắng tương phản pastel.
             </p>
           </section>
 

@@ -14,6 +14,7 @@ import {
   Sparkles,
 } from 'lucide-react';
 import { Link } from 'react-router-dom';
+import { getProfileName } from '../../shared/config/appConfig.ts';
 import { useAppStore } from '../../shared/store/useAppStore.ts';
 import { usePomodoroStore } from '../../shared/store/usePomodoroStore.ts';
 import { formatTimer } from '../../app/PomodoroBar.tsx';
@@ -46,6 +47,7 @@ function getGreeting(hour: number): string {
 }
 
 export function HomePage() {
+  const activeProfile = useAppStore((s) => s.activeProfile);
   const setQuickCaptureOpen = useAppStore((s) => s.setQuickCaptureOpen);
   const openVoice = useAppStore((s) => s.openVoice);
 
@@ -66,23 +68,29 @@ export function HomePage() {
 
   const now = new Date();
   const todayKey = getLocalTodayKey();
-  const greeting = getGreeting(now.getHours());
+  const greeting = `${getGreeting(now.getHours())}, ${getProfileName(activeProfile)}`;
   const dateLabel = format(now, "EEEE, dd 'tháng' MM", { locale: vi });
 
   const todayOpenTasks = useMemo(
     () =>
       tasks.filter(
-        (t) => t.status !== 'done' && Boolean(t.dueDate && t.dueDate <= todayKey)
+        (t) =>
+          t.visibility === activeProfile &&
+          t.status !== 'done' &&
+          Boolean(t.dueDate && t.dueDate <= todayKey)
       ),
-    [tasks, todayKey]
+    [tasks, todayKey, activeProfile]
   );
 
   const todayDoneTasks = useMemo(
     () =>
       tasks.filter(
-        (t) => t.status === 'done' && Boolean(t.dueDate && t.dueDate <= todayKey)
+        (t) =>
+          t.visibility === activeProfile &&
+          t.status === 'done' &&
+          Boolean(t.dueDate && t.dueDate <= todayKey)
       ),
-    [tasks, todayKey]
+    [tasks, todayKey, activeProfile]
   );
 
   const activeModel =
@@ -93,14 +101,14 @@ export function HomePage() {
     const clean = newTaskTitle.trim();
     if (!clean) return;
     setNewTaskTitle('');
-    await addTask({ title: clean, dueDate: todayKey });
+    await addTask({ title: clean, dueDate: todayKey, visibility: activeProfile });
   };
 
   const handleSaveNoteToInbox = async () => {
     const clean = quickNote.trim();
     if (!clean) return;
     setQuickNote('');
-    await addTask({ title: clean, dueDate: undefined });
+    await addTask({ title: clean, dueDate: undefined, visibility: activeProfile });
     setNoteSavedToast(true);
     window.setTimeout(() => setNoteSavedToast(false), 2000);
   };

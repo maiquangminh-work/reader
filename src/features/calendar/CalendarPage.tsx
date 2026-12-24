@@ -22,10 +22,9 @@ import {
   ChevronLeft,
   ChevronRight,
   Clock,
-  Lock,
   Plus,
   Trash2,
-  Users,
+  User,
   X,
 } from 'lucide-react';
 import type { VisibilityMode } from '../../shared/config/appConfig.ts';
@@ -43,7 +42,6 @@ import { useCalendarStore } from './useCalendarStore.ts';
 import './calendar.css';
 
 type CalView = 'month' | 'week' | 'day';
-type VisFilter = 'all' | VisibilityMode;
 
 const COLOR_OPTIONS: Array<{ id: EventColor; label: string; hex: string }> = [
   { id: 'rose', label: 'Hồng', hex: '#c85a7c' },
@@ -68,7 +66,8 @@ interface EventModalState {
 }
 
 export function CalendarPage() {
-  const defaultVisibility = useAppStore((s) => s.defaultVisibility);
+  const activeProfile = useAppStore((s) => s.activeProfile);
+  const setActiveProfile = useAppStore((s) => s.setActiveProfile);
   const events = useCalendarStore((s) => s.events);
   const addEvent = useCalendarStore((s) => s.addEvent);
   const updateEvent = useCalendarStore((s) => s.updateEvent);
@@ -78,17 +77,14 @@ export function CalendarPage() {
 
   const [view, setView] = useState<CalView>('month');
   const [cursorDate, setCursorDate] = useState<Date>(() => new Date());
-  const [visFilter, setVisFilter] = useState<VisFilter>('all');
   const [modal, setModal] = useState<EventModalState | null>(null);
 
   const todayKey = getLocalTodayKey();
   const cursorKey = format(cursorDate, 'yyyy-MM-dd');
 
   const filteredEvents = useMemo(() => {
-    return events.filter((e) =>
-      visFilter === 'all' ? true : e.visibility === visFilter
-    );
-  }, [events, visFilter]);
+    return events.filter((e) => e.visibility === activeProfile);
+  }, [events, activeProfile]);
 
   const eventsByDate = useMemo(() => {
     const map = new Map<string, HubCalendarEventRecord[]>();
@@ -106,9 +102,14 @@ export function CalendarPage() {
 
   const unscheduledTasks = useMemo(() => {
     return tasks
-      .filter((t) => t.status !== 'done' && !scheduledTaskIds.has(t.id))
+      .filter(
+        (t) =>
+          t.visibility === activeProfile &&
+          t.status !== 'done' &&
+          !scheduledTaskIds.has(t.id)
+      )
       .slice(0, 12);
-  }, [tasks, scheduledTaskIds]);
+  }, [tasks, scheduledTaskIds, activeProfile]);
 
   const monthDays = useMemo(() => {
     const start = startOfWeek(startOfMonth(cursorDate), { weekStartsOn: 1 });
@@ -150,8 +151,8 @@ export function CalendarPage() {
       startTime: '09:00',
       endTime: '10:00',
       allDay: false,
-      color: 'rose',
-      visibility: visFilter === 'private' ? 'private' : defaultVisibility,
+      color: activeProfile === 'private' ? 'blue' : 'rose',
+      visibility: activeProfile,
     });
   };
 
@@ -260,25 +261,24 @@ export function CalendarPage() {
           </div>
 
           <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
-            <div className="tasks-vis-filter" role="group" aria-label="Lọc lịch">
+            <div className="tasks-vis-filter" role="group" aria-label="Lọc lịch theo người">
               {(
                 [
-                  ['all', 'Tất cả'],
-                  ['shared', 'Chung'],
-                  ['private', 'Riêng'],
-                ] as Array<[VisFilter, string]>
+                  ['shared', 'Sophie'],
+                  ['private', 'Lawrence'],
+                ] as Array<[VisibilityMode, string]>
               ).map(([id, label]) => (
                 <button
                   key={id}
                   type="button"
-                  className={visFilter === id ? 'is-active' : ''}
-                  onClick={() => setVisFilter(id)}
+                  className={activeProfile === id ? 'is-active' : ''}
+                  onClick={() => setActiveProfile(id)}
                 >
-                  {visFilter === id && (
+                  {activeProfile === id && (
                     <motion.span
                       layoutId="cal-vis-pill"
                       className="sliding-pill"
-                      transition={{ duration: 0.18, ease: [0.2, 0, 0, 1] }}
+                      transition={{ duration: 0.18, ease: [0.23, 1, 0.32, 1] }}
                     />
                   )}
                   <span>{label}</span>
@@ -433,15 +433,8 @@ export function CalendarPage() {
                           evt.visibility === 'shared' ? 'is-shared' : 'is-private'
                         }`}
                       >
-                        {evt.visibility === 'shared' ? (
-                          <>
-                            <Users size={11} /> Chung
-                          </>
-                        ) : (
-                          <>
-                            <Lock size={11} /> Riêng
-                          </>
-                        )}
+                        <User size={11} />{' '}
+                        {evt.visibility === 'shared' ? 'Sophie' : 'Lawrence'}
                       </span>
                       <button
                         type="button"
@@ -608,15 +601,8 @@ export function CalendarPage() {
                         })
                       }
                     >
-                      {modal.visibility === 'shared' ? (
-                        <>
-                          <Users size={12} /> Dùng chung
-                        </>
-                      ) : (
-                        <>
-                          <Lock size={12} /> Riêng tư
-                        </>
-                      )}
+                      <User size={12} />{' '}
+                      {modal.visibility === 'shared' ? 'Sophie' : 'Lawrence'}
                     </button>
                   </div>
 

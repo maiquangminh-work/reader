@@ -21,15 +21,15 @@
 }
 
 .vis-toggle-pill.is-shared {
-  background: var(--web-soft);
-  border-color: var(--web-border);
-  color: var(--web-accent);
+  background: var(--sophie-soft);
+  border-color: var(--sophie-border);
+  color: var(--sophie-accent);
 }
 
 .vis-toggle-pill.is-private {
-  background: var(--rose-soft);
-  border-color: var(--border-medium);
-  color: var(--rose-accent);
+  background: var(--lawrence-soft);
+  border-color: var(--lawrence-border);
+  color: var(--lawrence-accent);
 }
 
 /* Rail Quick Actions */

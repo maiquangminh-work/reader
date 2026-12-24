@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { addDays, format } from 'date-fns';
 import { AnimatePresence, motion } from 'motion/react';
-import { Lock, Plus, Users, X } from 'lucide-react';
+import { Plus, User, X } from 'lucide-react';
 import { useAppStore } from '../shared/store/useAppStore.ts';
 import type { VisibilityMode } from '../shared/config/appConfig.ts';
 import type { TaskPriority } from '../shared/db/hubDb.ts';
@@ -13,14 +13,14 @@ import {
 export function QuickCaptureModal() {
   const isOpen = useAppStore((s) => s.isQuickCaptureOpen);
   const setOpen = useAppStore((s) => s.setQuickCaptureOpen);
-  const defaultVisibility = useAppStore((s) => s.defaultVisibility);
+  const activeProfile = useAppStore((s) => s.activeProfile);
   const addTask = useTasksStore((s) => s.addTask);
 
   const [title, setTitle] = useState('');
   const [notes, setNotes] = useState('');
   const [dueDate, setDueDate] = useState<string>(getLocalTodayKey());
   const [priority, setPriority] = useState<TaskPriority>('medium');
-  const [visibility, setVisibility] = useState<VisibilityMode>(defaultVisibility);
+  const [visibility, setVisibility] = useState<VisibilityMode>(activeProfile);
   const inputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
@@ -42,10 +42,10 @@ export function QuickCaptureModal() {
       setNotes('');
       setDueDate(getLocalTodayKey());
       setPriority('medium');
-      setVisibility(defaultVisibility);
+      setVisibility(activeProfile);
       window.setTimeout(() => inputRef.current?.focus(), 0);
     }
-  }, [isOpen, defaultVisibility]);
+  }, [isOpen, activeProfile]);
 
   const today = getLocalTodayKey();
   const tomorrow = format(addDays(new Date(), 1), 'yyyy-MM-dd');
@@ -172,15 +172,8 @@ export function QuickCaptureModal() {
                       setVisibility(visibility === 'shared' ? 'private' : 'shared')
                     }
                   >
-                    {visibility === 'shared' ? (
-                      <>
-                        <Users size={12} /> Dùng chung
-                      </>
-                    ) : (
-                      <>
-                        <Lock size={12} /> Riêng tư
-                      </>
-                    )}
+                    <User size={12} />{' '}
+                    {visibility === 'shared' ? 'Sophie' : 'Lawrence'}
                   </button>
                 </div>
 
